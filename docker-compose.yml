@@ -1,0 +1,37 @@
+services:
+  postgres-dev:
+    image: postgres:16-alpine
+    container_name: tutorflow-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tutorflow_dev
+      POSTGRES_USER: tutorflow
+      POSTGRES_PASSWORD: ${TUTORFLOW_DB_PASSWORD:-change_me_local_dev_only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - tutorflow_pg_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tutorflow -d tutorflow_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: tutorflow-postgres-test
+    profiles: ["test-db"]
+    environment:
+      POSTGRES_DB: tutorflow_test
+      POSTGRES_USER: tutorflow_test
+      POSTGRES_PASSWORD: ${TUTORFLOW_TEST_DB_PASSWORD:-tutorflow_test_only}
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tutorflow_test -d tutorflow_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  tutorflow_pg_dev:

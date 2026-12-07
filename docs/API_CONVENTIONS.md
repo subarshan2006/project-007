@@ -1,0 +1,67 @@
+# TutorFlow — API Conventions & Standards
+
+**Status:** Sprint 0 Baseline  
+**OpenAPI / Swagger UI:** `/swagger-ui.html` | Spec JSON: `/v3/api-docs`  
+**Health Endpoint:** `/actuator/health` | Custom System Ping: `/api/v1/system/health`
+
+---
+
+## 1. URL & Versioning Conventions
+- All REST endpoints are prefixed with `/api/v1`.
+- Use plural nouns for collections (`/api/v1/students`, `/api/v1/batches`, `/api/v1/class-sessions`).
+- Never accept `tenantId` in URL paths or untrusted query parameters to switch tenants; active tenant is always derived from the authenticated principal.
+
+## 2. Standard Error Format (RFC 7807 `ProblemDetail`)
+All `4xx` and `5xx` errors return `application/problem+json` via `GlobalExceptionHandler`:
+
+```json
+{
+  "type": "https://tutorflow.app/errors/validation-failed",
+  "title": "Validation Failed",
+  "status": 400,
+  "detail": "One or more request fields failed validation.",
+  "instance": "/api/v1/students",
+  "errorCode": "VALIDATION_ERROR",
+  "correlationId": "c1f8c2a9-9f4c-4c3e-9a48-34f9f7b12345",
+  "timestamp": "2026-12-07T13:10:00Z",
+  "fieldErrors": [
+    { "field": "admissionNumber", "message": "must not be blank" }
+  ]
+}
+```
+
+### Standard Error Codes
+- `VALIDATION_ERROR` (`400`)
+- `MALFORMED_REQUEST` (`400`)
+- `UNAUTHORIZED` (`401`)
+- `FORBIDDEN` (`403`)
+- `RESOURCE_NOT_FOUND` (`404`)
+- `CONFLICT` / `DUPLICATE_RESOURCE` (`409`)
+- `IDEMPOTENCY_CONFLICT` (`409`)
+- `RATE_LIMIT_EXCEEDED` (`429`)
+- `INTERNAL_ERROR` (`500` — never leaks stack traces or SQL details)
+
+## 3. Pagination & Sorting Standard
+List endpoints return `PageResponse<T>`:
+
+```json
+{
+  "items": [],
+  "page": 0,
+  "size": 20,
+  "totalElements": 0,
+  "totalPages": 0,
+  "hasNext": false,
+  "hasPrevious": false
+}
+```
+- Query params: `?page=0&size=20&sort=createdAt,desc`
+- Server caps `size` (default `20`, max `100`) to prevent unbounded queries.
+
+## 4. Headers & Observability
+- **`X-Request-Id`:** Accepted from caller (if valid UUID/safe token) or generated per request by `CorrelationIdFilter`, echoed on responses, and bound to MDC logging (`correlationId`, `tenantId`).
+- **`Idempotency-Key`:** Required/supported on retriable state-changing POST endpoints (attendance finalization, payments, notification triggers).
+
+## 5. Validation & Time Rules
+- Use Jakarta Bean Validation (`@Valid`, `@NotBlank`, `@NotNull`, `@Size`, `@Pattern`) on request DTOs.
+- All JSON timestamps serialize in ISO-8601 UTC (`2026-12-07T13:10:00Z`); local calendar dates use `YYYY-MM-DD` evaluated in the centre's configured IANA timezone.

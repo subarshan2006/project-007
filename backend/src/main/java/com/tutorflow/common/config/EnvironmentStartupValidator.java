@@ -1,0 +1,68 @@
+package com.tutorflow.common.config;
+
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+/**
+ * Fails fast on startup if required environment variables are missing or if dev/test profiles overlap.
+ */
+@Component
+public class EnvironmentStartupValidator implements InitializingBean {
+
+    private static final int MIN_JWT_SECRET_LENGTH = 32;
+
+    private final Environment environment;
+    private final TutorFlowProperties properties;
+
+    public EnvironmentStartupValidator(Environment environment, TutorFlowProperties properties) {
+        this.environment = environment;
+        this.properties = properties;
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        Set<String> activeProfiles = Arrays.stream(environment.getActiveProfiles())
+                .map(String::toLowerCase)
+                .collect(Collectors.toSet());
+
+        if (activeProfiles.contains("dev") && activeProfiles.contains("test")) {
+            throw new IllegalStateException(
+                    "Invalid profile configuration: 'dev' and 'test' profiles must never be active simultaneously."
+            );
+        }
+
+        if (properties.startup() != null && properties.startup().failOnMissingEnv()) {
+            validateRequiredEnvironment(activeProfiles);
+        }
+    }
+
+    private void validateRequiredEnvironment(Set<String> activeProfiles) {
+        String dbUrl = environment.getProperty("spring.datasource.url");
+        if (!StringUtils.hasText(dbUrl)) {
+            throw new IllegalStateException("Missing required environment configuration: spring.datasource.url");
+        }
+
+        String dbUser = environment.getProperty("spring.datasource.username");
+        if (!StringUtils.hasText(dbUser)) {
+            throw new IllegalStateException("Missing required environment configuration: spring.datasource.username");
+        }
+
+        String jwtSecret = properties.security() != null ? properties.security().jwtSecret() : null;
+        if (!StringUtils.hasText(jwtSecret) || jwtSecret.length() < MIN_JWT_SECRET_LENGTH) {
+            throw new IllegalStateException(
+                    "Invalid configuration: tutorflow.security.jwt-secret must be at least 32 characters."
+            );
+        }
+
+        if (activeProfiles.contains("prod")
+                && (jwtSecret.contains("dev-only") || jwtSecret.contains("replace_with"))) {
+            throw new IllegalStateException("Production startup aborted: placeholder JWT secret detected.");
+        }
+    }
+}

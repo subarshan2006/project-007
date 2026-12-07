@@ -1,0 +1,163 @@
+# TutorFlow — Entity Relationship Diagram (Sprint 0 Foundation + Roadmap)
+
+## 1. Sprint 0 Foundation Schema (`V1__init_foundation_schema.sql`)
+
+```mermaid
+erDiagram
+    tenants ||--|| tenant_settings : "has settings"
+    tenants ||--o{ tenant_memberships : "has members"
+    users ||--o{ tenant_memberships : "belongs to"
+    tenants ||--o{ user_roles : "scopes"
+    users ||--o{ user_roles : "assigned"
+    roles ||--o{ user_roles : "grants"
+    roles ||--o{ role_permissions : "includes"
+    permissions ||--o{ role_permissions : "mapped to"
+    tenants ||--o{ audit_logs : "records"
+    tenants ||--o{ idempotency_records : "deduplicates"
+    tenants ||--o{ outbox_events : "queues"
+
+    tenants {
+        uuid id PK
+        varchar code UK
+        varchar name
+        varchar status
+        varchar timezone
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    tenant_settings {
+        uuid id PK
+        uuid tenant_id FK,UK
+        varchar currency_code
+        varchar attendance_late_policy
+        varchar billing_mode
+        boolean whatsapp_enabled
+        jsonb extra_config
+        timestamptz updated_at
+    }
+
+    users {
+        uuid id PK
+        varchar email UK
+        varchar full_name
+        varchar phone
+        varchar password_hash
+        varchar status
+        boolean email_verified
+        timestamptz last_login_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    tenant_memberships {
+        uuid id PK
+        uuid tenant_id FK
+        uuid user_id FK
+        varchar status
+        boolean is_owner
+        timestamptz joined_at
+    }
+
+    roles {
+        uuid id PK
+        varchar code UK
+        varchar name
+        boolean is_system
+    }
+
+    permissions {
+        uuid id PK
+        varchar code UK
+        varchar permission_group
+        varchar description
+    }
+
+    role_permissions {
+        uuid role_id PK,FK
+        uuid permission_id PK,FK
+    }
+
+    user_roles {
+        uuid id PK
+        uuid tenant_id FK
+        uuid user_id FK
+        uuid role_id FK
+        timestamptz assigned_at
+    }
+
+    audit_logs {
+        uuid id PK
+        uuid tenant_id FK
+        uuid actor_user_id FK
+        varchar action
+        varchar entity_type
+        varchar entity_id
+        jsonb before_state
+        jsonb after_state
+        varchar correlation_id
+        timestamptz created_at
+    }
+
+    idempotency_records {
+        uuid id PK
+        uuid tenant_id FK
+        varchar operation
+        varchar idempotency_key
+        varchar request_hash
+        integer response_status
+        jsonb response_body
+        timestamptz expires_at
+        timestamptz created_at
+    }
+
+    outbox_events {
+        uuid id PK
+        uuid tenant_id FK
+        varchar aggregate_type
+        varchar aggregate_id
+        varchar event_type
+        jsonb payload
+        varchar status
+        integer retry_count
+        timestamptz next_attempt_at
+        timestamptz created_at
+    }
+
+    background_job_logs {
+        uuid id PK
+        uuid tenant_id
+        varchar job_name
+        varchar status
+        timestamptz started_at
+        timestamptz finished_at
+        text summary
+        text error_message
+    }
+```
+
+## 2. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+
+| Domain | Sprint Added | Tables / Entities |
+| :--- | :---: | :--- |
+| Tenant | 0–1 | `tenants`, `tenant_settings` |
+| Authentication | 0–1 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `tenant_memberships` |
+| Audit / Reliability | 0 | `audit_logs`, `idempotency_records`, `outbox_events`, `background_job_logs` |
+| Student | 2 | `students`, `guardians`, `student_guardians` |
+| Tutor | 3–4 | `tutor_profiles`, `tutor_batch_assignments` |
+| Batch & Timetable | 3 | `batches`, `batch_students`, `class_schedules`, `class_sessions`, `holidays` |
+| Attendance | 5 | `attendance_records`, `attendance_corrections` |
+| Notifications | 6 | `notification_templates`, `notifications`, `notification_attempts`, `webhook_events` |
+| Fees & Payments | 7 | `fee_structures`, `fee_invoices`, `invoice_items`, `payments`, `payment_allocations`, `payment_adjustments` |
+| Reports | 8 | `report_jobs`, `generated_reports` |
+| Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
+
+## 3. Flyway Migration & Rollback Considerations
+
+- **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
+- **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
+  1. Pre-migration automated PostgreSQL snapshots / backups.
+  2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
+  3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
+  4. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).
+

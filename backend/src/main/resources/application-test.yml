@@ -1,0 +1,14 @@
+# Test profile — strictly isolated from development database
+spring:
+  datasource:
+    url: ${TUTORFLOW_TEST_DB_URL:jdbc:postgresql://localhost:5433/tutorflow_test}
+    username: ${TUTORFLOW_TEST_DB_USER:tutorflow_test}
+    password: ${TUTORFLOW_TEST_DB_PASSWORD:tutorflow_test_only}
+  flyway:
+    clean-disabled: true
+
+tutorflow:
+  security:
+    jwt-secret: test-only-isolated-jwt-secret-key-minimum-32-chars
+  startup:
+    fail-on-missing-env: false

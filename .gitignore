@@ -1,0 +1,36 @@
+# Secrets & local environment files (never commit!)
+.env
+.env.*
+!.env.example
+**/application-local.yml
+**/application-secrets.yml
+*.pem
+*.key
+*.p12
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# Java / Maven / Gradle
+backend/target/
+**/target/
+.mvn/timing.properties
+*.log
+hs_err_pid*
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+*.tsbuildinfo
+npm-debug.log*
+
+# Test & Audit scratch
+playwright-report/
+test-results/

@@ -1,0 +1,42 @@
+:root {
+  /* Shell & Brand Blues */
+  --tf-navy-900: #0F2744;
+  --tf-navy-850: #132F4C;
+  --tf-navy-800: #1E3A5F;
+  --tf-blue-700: #1D4ED8;
+  --tf-blue-600: #2563EB;
+  --tf-blue-500: #3B82F6;
+  --tf-blue-200: #BFDBFE;
+  --tf-blue-100: #DBEAFE;
+  --tf-blue-50: #EFF6FF;
+
+  /* Tutor Mode Cerulean Blues */
+  --tf-sky-800: #075985;
+  --tf-sky-700: #0369A1;
+  --tf-sky-600: #0284C7;
+  --tf-sky-100: #E0F2FE;
+  --tf-sky-50: #F0F9FF;
+
+  /* Cool Slate Neutrals */
+  --tf-bg-canvas: #F8FAFC;
+  --tf-bg-surface: #FFFFFF;
+  --tf-bg-subtle: #F1F5F9;
+  --tf-border-subtle: #E2E8F0;
+  --tf-border-input: #CBD5E1;
+  --tf-text-primary: #0F172A;
+  --tf-text-secondary: #475569;
+  --tf-text-muted: #64748B;
+
+  /* Mode-scoped defaults (Admin Mode default) */
+  --tf-mode-primary: var(--tf-blue-600);
+  --tf-mode-primary-hover: var(--tf-blue-700);
+  --tf-mode-tint: var(--tf-blue-50);
+  --tf-mode-ring: rgba(37, 99, 235, 0.35);
+}
+
+[data-mode="tutor"] {
+  --tf-mode-primary: var(--tf-sky-700);
+  --tf-mode-primary-hover: var(--tf-sky-800);
+  --tf-mode-tint: var(--tf-sky-50);
+  --tf-mode-ring: rgba(3, 105, 161, 0.35);
+}

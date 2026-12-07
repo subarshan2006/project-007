@@ -1,0 +1,14 @@
+# Development profile — strictly isolated from test & production
+spring:
+  datasource:
+    url: ${TUTORFLOW_DB_URL:jdbc:postgresql://localhost:5432/tutorflow_dev}
+    username: ${TUTORFLOW_DB_USER:tutorflow}
+    password: ${TUTORFLOW_DB_PASSWORD:}
+  jpa:
+    show-sql: false
+
+tutorflow:
+  security:
+    jwt-secret: ${TUTORFLOW_JWT_SECRET:dev-only-local-secret-change-via-env-32-chars}
+  startup:
+    fail-on-missing-env: true
