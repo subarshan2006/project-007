@@ -1,0 +1,41 @@
+# Sprint 0 Audit Report — Architecture & Project Foundation
+
+- **Scope:**
+  - Finalize initial SRS, architecture decision records (ADRs), modular monolith boundaries, tenant/authorization model, ERD, API conventions, and Git/CI baseline.
+  - Initialize Spring Boot (Java 21 target) backend, React + TypeScript + Tailwind CSS frontend with Blue Color System tokens, PostgreSQL Flyway schema baseline (`V1` & `V2`), and isolated `dev`/`test` configurations.
+- **Implementation:**
+  - **Documentation:** `SPRINT_PLAN.md`, `docs/SRS.md`, `docs/BLUE_COLOR_SYSTEM.md`, `docs/API_CONVENTIONS.md`, `docs/ERD.md`, `docs/GIT_AND_CI_WORKFLOW.md`, and `docs/ADR/ADR-001` through `ADR-004`.
+  - **Backend (`backend/`):** Modular monolith skeleton under `com.tutorflow.{common,tenant,identity,audit}`, RFC 7807 `GlobalExceptionHandler`, `PageResponse<T>`, `CorrelationIdFilter`, `TenantContextHolder`, `EnvironmentStartupValidator`, `SecurityConfig` (fail-closed), `SystemHealthController`, OpenAPI config, and Flyway migrations `V1__init_foundation_schema.sql` (12 foundation tables) + `V2__seed_roles_and_permissions.sql` (2 roles, 22 granular permissions across 9 groups).
+  - **Frontend (`frontend/`):** React 19 + TypeScript + Vite + Tailwind CSS v4, `src/styles/tokens.css`, `ModeContext` & `ModeSwitcher` (Admin Deep Navy vs. Tutor Cerulean Sky), `StatusBadge`, `apiClient` (`X-Request-Id` + `ProblemDetail` parsing), and `AppShell` foundation dashboard.
+  - **Ops / CI:** `.gitignore`, `.env.example`, `docker-compose.yml`, `.github/workflows/ci.yml`.
+- **Tests:**
+  - **Backend (`mvn -B clean verify` against isolated PostgreSQL 14.23 on `localhost:5433`):**
+    - `ModularBoundariesTest`: **2 passed, 0 failed, 0 skipped**
+    - `FoundationIntegrationTest`: **3 passed, 0 failed, 0 skipped** (Flyway migration + idempotent rerun, 22 permissions + 2 roles seeded, `/api/v1/system/health`, `/actuator/health`, `/v3/api-docs`, `X-Request-Id`, fail-closed `401 ProblemDetail`)
+    - `EnvironmentStartupValidatorTest`: **5 passed, 0 failed, 0 skipped**
+    - `CommonWebContractsTest`: **3 passed, 0 failed, 0 skipped**
+    - **Backend Total:** **13 passed, 0 failed, 0 skipped**, Spring Boot fat JAR packaged cleanly.
+  - **Frontend (`npm run typecheck && npm run build` and `CI=true npm test`):**
+    - `tsc --noEmit` & `tsc -b && vite build`: **0 errors**, production bundle built in `1.01s`.
+    - `vitest run` (`src/App.test.tsx`): **2 passed, 0 failed** (Admin/Tutor mode toggle, health `UP`, offline error state).
+- **Edge Cases Verified:**
+  - Missing `spring.datasource.url` / weak JWT secret / placeholder `prod` secret rejected fail-fast (`EnvironmentStartupValidatorTest`).
+  - Simultaneous `dev` and `test` active profiles rejected (`EnvironmentStartupValidatorTest`).
+  - Flyway migration rerun verified idempotent (`migrationsExecuted == 0` on second run in `FoundationIntegrationTest`).
+  - `TenantContextHolder` & MDC cleared in `finally` even on servlet failure (`CommonWebContractsTest`).
+  - Page size clamped to max `100` (`CommonWebContractsTest`).
+  - Backend offline handling in UI (`src/App.test.tsx`).
+  - Git `.gitignore` verified (`tsconfig.tsbuildinfo`, `.env*`, `target/`, `node_modules/`, `dist/` excluded).
+- **Security:**
+  - Fail-closed Spring Security filter chain (`anyRequest().authenticated()`), permitting only `/actuator/health`, `/api/v1/system/health`, `/swagger-ui/**`, and `/v3/api-docs/**`.
+  - No secrets or `.env` files committed; `server.error.include-stacktrace=never`.
+- **Known Issues:**
+  - Docker daemon was not running locally during Sprint 0 verification, so `FoundationIntegrationTest` ran against an isolated local PostgreSQL 14.23 instance on `localhost:5433` instead of Testcontainers; CI workflow uses Testcontainers/Docker and `java-version: "21"`.
+  - Section 11 business policy decisions in `SPRINT_PLAN.md` remain open for owner sign-off prior to Sprint 2/5/6/7 feature implementation.
+- **Regression:** Initial sprint (N/A — sets baseline regression suite).
+- **Decision:** **COMPLETE** — All Sprint 0 foundation tasks, acceptance criteria, and verification checks passed.
+- **Checkpoint:**
+  - **Commit Hash:** `e98e5d0` (code + docs baseline)
+  - **Commit Message:** `feat(sprint-0): establish TutorFlow architecture, backend, frontend, Flyway, CI, and Blue UI foundation`
+  - **Branch:** `main`
+  - **Documentation Location:** `docs/audits/SPRINT_0_AUDIT.md`
