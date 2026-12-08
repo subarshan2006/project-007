@@ -72,7 +72,9 @@ class FoundationIntegrationTest extends AbstractPostgresIntegrationTest {
                 .andExpect(jsonPath("$.paths['/api/v1/auth/register-centre']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/auth/login']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/centre']").exists())
-                .andExpect(jsonPath("$.paths['/api/v1/centre/audit-logs']").exists());
+                .andExpect(jsonPath("$.paths['/api/v1/centre/audit-logs']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/students']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/guardians']").exists());
     }
 
     @Test
