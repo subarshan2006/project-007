@@ -136,12 +136,51 @@ erDiagram
     }
 ```
 
-## 2. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 2. Sprint 1 Schema Additions (`V3__sprint1_tenant_auth_security.sql`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ auth_sessions : "scopes active sessions"
+    users ||--o{ auth_sessions : "owns sessions"
+    users ||--o{ auth_tokens : "issues verification tokens"
+    tenants ||--o{ auth_tokens : "associates centre"
+
+    auth_sessions {
+        uuid id PK
+        uuid tenant_id FK
+        uuid user_id FK
+        varchar refresh_token_hash UK
+        varchar previous_refresh_token_hash
+        varchar user_agent
+        varchar ip_address
+        timestamptz expires_at
+        timestamptz last_used_at
+        timestamptz revoked_at
+        varchar revocation_reason
+        timestamptz created_at
+    }
+
+    auth_tokens {
+        uuid id PK
+        uuid user_id FK
+        uuid tenant_id FK
+        varchar token_type
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz consumed_at
+        timestamptz created_at
+    }
+```
+
+- **`tenants` extensions:** `owner_name`, `contact_email`, `phone`, `address`, `normalized_name`, `normalized_phone`, plus case-insensitive unique index `uq_tenants_code_lower` and partial unique index `uq_tenants_name_phone` to prevent accidental duplicate centre registrations.
+- **`users` uniqueness hardening:** case-insensitive unique index `uq_users_email_lower` on `LOWER(email)`.
+
+## 3. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
 | Tenant | 0–1 | `tenants`, `tenant_settings` |
-| Authentication | 0–1 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `tenant_memberships` |
+| Authentication | 0–1 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `tenant_memberships`, `auth_sessions`, `auth_tokens` |
 | Audit / Reliability | 0 | `audit_logs`, `idempotency_records`, `outbox_events`, `background_job_logs` |
 | Student | 2 | `students`, `guardians`, `student_guardians` |
 | Tutor | 3–4 | `tutor_profiles`, `tutor_batch_assignments` |
@@ -152,12 +191,13 @@ erDiagram
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 3. Flyway Migration & Rollback Considerations
+## 4. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).
+  4. For Sprint 1 (`V3`) in non-production environments, clean rollback drops `auth_tokens`, `auth_sessions`, `uq_users_email_lower`, `uq_tenants_name_phone`, `uq_tenants_code_lower`, and the added `tenants` columns before rolling back `V2`/`V1`.
+  5. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).
 

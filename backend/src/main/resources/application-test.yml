@@ -10,5 +10,7 @@ spring:
 tutorflow:
   security:
     jwt-secret: test-only-isolated-jwt-secret-key-minimum-32-chars
+  auth:
+    expose-dev-tokens: false
   startup:
     fail-on-missing-env: false

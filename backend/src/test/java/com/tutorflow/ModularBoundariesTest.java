@@ -33,6 +33,14 @@ class ModularBoundariesTest {
         );
     }
 
+    @Test
+    void auditModuleDoesNotDependOnTenantOrIdentity() throws IOException {
+        assertForbiddenImports(
+                SOURCE_ROOT.resolve("audit"),
+                List.of("import com.tutorflow.tenant.", "import com.tutorflow.identity.")
+        );
+    }
+
     private void assertForbiddenImports(Path moduleRoot, List<String> forbiddenPrefixes) throws IOException {
         assertThat(moduleRoot).exists();
         try (Stream<Path> files = Files.walk(moduleRoot)) {

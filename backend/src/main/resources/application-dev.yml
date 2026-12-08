@@ -10,5 +10,7 @@ spring:
 tutorflow:
   security:
     jwt-secret: ${TUTORFLOW_JWT_SECRET:dev-only-local-secret-change-via-env-32-chars}
+  auth:
+    expose-dev-tokens: true
   startup:
     fail-on-missing-env: true
