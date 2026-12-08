@@ -1045,4 +1045,181 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       expect(screen.getByRole('button', { name: /Register Student/i })).toBeInTheDocument();
     });
   });
+
+  it('supports Sprint 5 bulk confirmation safeguard, session finalization, and audited attendance correction UI', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    const sessionRow = {
+      id: 'cccc1111-1111-1111-1111-111111111111',
+      batchId: '88888888-8888-8888-8888-888888888888',
+      batchName: 'Grade 10 Evening Maths',
+      sessionDate: new Date().toISOString().slice(0, 10),
+      startsAt: '2026-12-08T11:30:00Z',
+      endsAt: '2026-12-08T13:00:00Z',
+      timezone: 'Asia/Kolkata',
+      room: 'Room 101',
+      sessionType: 'RECURRING',
+      status: 'SCHEDULED',
+      hasAttendance: false,
+      attendanceFinalized: false,
+      attendanceVersion: 0,
+    };
+
+    let finalized = false;
+    let studentStatus = 'PRESENT';
+    const corrections: Array<Record<string, unknown>> = [];
+
+    const buildSheet = () => ({
+      session: { ...sessionRow, hasAttendance: finalized, attendanceFinalized: finalized, status: finalized ? 'COMPLETED' : 'SCHEDULED' },
+      attendanceLatePolicy: 'COUNT_AS_PRESENT',
+      attendanceLeavePolicy: 'EXCLUDE_FROM_ABSENCE',
+      attendanceVersion: finalized ? 1 : 0,
+      finalized,
+      finalizedAt: finalized ? '2026-12-08T13:10:00Z' : null,
+      canMark: !finalized,
+      canCorrect: finalized,
+      eligibleCount: 2,
+      presentCount: finalized ? (studentStatus === 'PRESENT' ? 2 : 1) : 0,
+      absentCount: finalized && studentStatus === 'ABSENT' ? 1 : 0,
+      lateCount: 0,
+      leaveCount: 0,
+      unmarkedCount: finalized ? 0 : 2,
+      absentOutboxQueuedCount: finalized && studentStatus === 'ABSENT' ? 1 : 0,
+      rows: [
+        {
+          recordId: finalized ? 'rec-1111' : null,
+          studentId: 'stud-1',
+          fullName: 'Aarav Patel',
+          admissionNumber: 'ADM-001',
+          grade: 'Grade 10',
+          enrolledFrom: '2026-12-01',
+          status: finalized ? 'PRESENT' : null,
+          finalized,
+          version: 0,
+        },
+        {
+          recordId: finalized ? 'rec-2222' : null,
+          studentId: 'stud-2',
+          fullName: 'Diya Sen',
+          admissionNumber: 'ADM-002',
+          grade: 'Grade 10',
+          enrolledFrom: '2026-12-01',
+          status: finalized ? studentStatus : null,
+          finalized,
+          version: 0,
+        },
+      ],
+      corrections,
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ user: MOCK_SESSION.user, centre: MOCK_CENTRE, sessionId: MOCK_SESSION.sessionId }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD) } as Response;
+      }
+      if (url.endsWith('/api/v1/system/health')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ status: 'UP', service: 'tutorflow-backend', profile: 'dev', utcTimestamp: '2026-12-08T12:00:00Z' }) } as Response;
+      }
+      if (url.includes('/api/v1/class-sessions?')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([buildSheet().session]) } as Response;
+      }
+      if (url.endsWith(`/api/v1/attendance/sessions/${sessionRow.id}`) && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(buildSheet()) } as Response;
+      }
+      if (url.endsWith(`/api/v1/attendance/sessions/${sessionRow.id}/finalize`) && method === 'POST') {
+        finalized = true;
+        studentStatus = 'ABSENT';
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              classSessionId: sessionRow.id,
+              finalized: true,
+              attendanceVersion: 1,
+              savedAt: '2026-12-08T13:10:00Z',
+              totalProcessed: 2,
+              presentCount: 1,
+              absentCount: 1,
+              lateCount: 0,
+              leaveCount: 0,
+              absentOutboxEventsQueued: 1,
+              sheet: buildSheet(),
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/attendance/records/rec-2222/correct') && method === 'POST') {
+        studentStatus = 'PRESENT';
+        const corr = {
+          id: 'corr-1',
+          attendanceRecordId: 'rec-2222',
+          classSessionId: sessionRow.id,
+          studentId: 'stud-2',
+          studentName: 'Diya Sen',
+          oldStatus: 'ABSENT',
+          newStatus: 'PRESENT',
+          reason: 'Entered late with excuse',
+          alertSuperseded: true,
+          correctedAt: '2026-12-08T13:12:00Z',
+        };
+        corrections.push(corr);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              record: { id: 'rec-2222', status: 'PRESENT', finalized: true, version: 1 },
+              correction: corr,
+              outboxNotificationQueued: false,
+              alertSuperseded: true,
+            }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 5 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Attendance\s+S5$/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Attendance\s+S5$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Aarav Patel')).toBeInTheDocument();
+    });
+
+    // Bulk mark safeguard confirmation
+    fireEvent.click(screen.getByRole('button', { name: /Mark All Present/i }));
+    expect(screen.getByRole('button', { name: /Confirm Bulk Present/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Bulk Present/i }));
+
+    // Finalize attendance
+    fireEvent.click(screen.getByRole('button', { name: /Finalize Attendance/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Queued 1 absent outbox notification event/i)).toBeInTheDocument();
+    });
+
+    // Post-finalization audited correction
+    const correctBtns = screen.getAllByRole('button', { name: /Correct Record/i });
+    fireEvent.click(correctBtns[1]);
+    fireEvent.change(screen.getByLabelText(/Audit Reason/i), { target: { value: 'Entered late with excuse' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Audited Correction/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('ALERT SUPERSEDED')).toBeInTheDocument();
+      expect(screen.getByText(/Reason: Entered late with excuse/i)).toBeInTheDocument();
+    });
+  });
 });

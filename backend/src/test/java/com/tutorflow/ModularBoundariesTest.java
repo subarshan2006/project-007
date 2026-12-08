@@ -28,6 +28,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.student.",
                         "import com.tutorflow.batch.",
                         "import com.tutorflow.timetable.",
+                        "import com.tutorflow.attendance.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -42,6 +43,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.student.",
                         "import com.tutorflow.batch.",
                         "import com.tutorflow.timetable.",
+                        "import com.tutorflow.attendance.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -57,6 +59,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.student.",
                         "import com.tutorflow.batch.",
                         "import com.tutorflow.timetable.",
+                        "import com.tutorflow.attendance.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -70,6 +73,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.identity.",
                         "import com.tutorflow.batch.",
                         "import com.tutorflow.timetable.",
+                        "import com.tutorflow.attendance.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -82,6 +86,7 @@ class ModularBoundariesTest {
                 List.of(
                         "import com.tutorflow.identity.",
                         "import com.tutorflow.timetable.",
+                        "import com.tutorflow.attendance.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -91,7 +96,7 @@ class ModularBoundariesTest {
     void timetableModuleDoesNotDependOnIdentity() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("timetable"),
-                List.of("import com.tutorflow.identity.", "import com.tutorflow.dashboard.")
+                List.of("import com.tutorflow.identity.", "import com.tutorflow.attendance.", "import com.tutorflow.dashboard.")
         );
     }
 
@@ -99,7 +104,11 @@ class ModularBoundariesTest {
     void identityAndDashboardModulesRespectLayering() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("identity"),
-                List.of("import com.tutorflow.timetable.", "import com.tutorflow.dashboard.")
+                List.of("import com.tutorflow.timetable.", "import com.tutorflow.attendance.", "import com.tutorflow.dashboard.")
+        );
+        assertForbiddenImports(
+                SOURCE_ROOT.resolve("attendance"),
+                List.of("import com.tutorflow.identity.", "import com.tutorflow.dashboard.")
         );
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("dashboard"),

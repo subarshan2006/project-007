@@ -70,7 +70,10 @@ public final class TimetableDtos {
             SessionStatus status,
             String cancellationReason,
             UUID rescheduledFromSessionId,
-            boolean hasAttendance
+            boolean hasAttendance,
+            boolean attendanceFinalized,
+            Instant attendanceFinalizedAt,
+            long attendanceVersion
     ) {
         public static ClassSessionDto from(ClassSession s, String batchName, String tutorName) {
             return new ClassSessionDto(
@@ -90,7 +93,10 @@ public final class TimetableDtos {
                     s.getStatus(),
                     s.getCancellationReason(),
                     s.getRescheduledFromSessionId(),
-                    s.isHasAttendance()
+                    s.isHasAttendance(),
+                    s.isAttendanceFinalized(),
+                    s.getAttendanceFinalizedAt(),
+                    s.getAttendanceVersion()
             );
         }
     }

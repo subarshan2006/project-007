@@ -102,7 +102,7 @@ public class DashboardService {
         long pendingAttendanceCount = sessionsWindow.stream()
                 .filter(s -> !s.sessionDate().isAfter(today)
                         && s.status() == SessionStatus.SCHEDULED
-                        && !s.hasAttendance())
+                        && !s.attendanceFinalized())
                 .count();
 
         List<AuditRecorder.AuditLogView> recentActivity = auditRecorder
@@ -124,7 +124,7 @@ public class DashboardService {
                 upcomingClasses,
                 unassignedBatches,
                 new AdminHooks(
-                        new AttendanceHook("Sprint 5", pendingAttendanceCount, todayClasses.size(), false),
+                        new AttendanceHook("Sprint 5", pendingAttendanceCount, todayClasses.size(), true),
                         new FeeHook("Sprint 7", centre.currencyCode(), 0, "0.00", false),
                         new NotificationHook("Sprint 6", 0, false)
                 ),
@@ -170,7 +170,7 @@ public class DashboardService {
         List<TimetableDtos.ClassSessionDto> pendingAttendanceSessions = sessionsWindow.stream()
                 .filter(s -> !s.sessionDate().isAfter(today)
                         && s.status() == SessionStatus.SCHEDULED
-                        && !s.hasAttendance())
+                        && !s.attendanceFinalized())
                 .toList();
 
         List<TimetableDtos.ClassSessionDto> upcomingClasses = sessionsWindow.stream()
@@ -204,7 +204,7 @@ public class DashboardService {
                 pendingAttendanceSessions,
                 upcomingClasses,
                 new TutorHooks(
-                        new AttendanceHook("Sprint 5", pendingAttendanceSessions.size(), todayClasses.size(), false),
+                        new AttendanceHook("Sprint 5", pendingAttendanceSessions.size(), todayClasses.size(), true),
                         new AcademicHook("Sprint 9", 0, 0, false),
                         new NotificationHook("Sprint 6", 0, false)
                 )

@@ -94,6 +94,9 @@ export interface ClassSessionDto {
   cancellationReason?: string | null;
   rescheduledFromSessionId?: string | null;
   hasAttendance: boolean;
+  attendanceFinalized?: boolean;
+  attendanceFinalizedAt?: string | null;
+  attendanceVersion?: number;
 }
 
 export interface SessionGenerationResult {

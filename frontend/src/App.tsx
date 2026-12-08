@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarClock } from 'lucide-react';
 import { ADMIN_NAV, AppShell, TUTOR_NAV, type NavSectionId } from './app/AppShell';
+import { AttendanceWorkspaceView } from './features/attendance/AttendanceWorkspaceView';
 import { AuthPortal } from './features/auth/AuthPortal';
 import { BatchesWorkspaceView } from './features/batches/BatchesWorkspaceView';
 import { CentreSettingsView } from './features/centre/CentreSettingsView';
@@ -15,6 +16,12 @@ function WorkspaceContent() {
   const { user, centre, initializing } = useAuth();
   const { mode } = useWorkspaceMode();
   const [activeSection, setActiveSection] = useState<NavSectionId>('overview');
+  const [attendanceSessionId, setAttendanceSessionId] = useState<string | null>(null);
+
+  const openAttendanceSession = (sessionId: string) => {
+    setAttendanceSessionId(sessionId);
+    setActiveSection('attendance');
+  };
 
   useEffect(() => {
     const allowedNav = mode === 'admin' ? ADMIN_NAV : TUTOR_NAV;
@@ -45,18 +52,20 @@ function WorkspaceContent() {
     <AppShell activeSection={activeSection} onSelectSection={setActiveSection}>
       {activeSection === 'overview' &&
         (mode === 'admin' ? (
-          <AdminDashboardView onNavigate={setActiveSection} />
+          <AdminDashboardView onNavigate={setActiveSection} onOpenAttendance={openAttendanceSession} />
         ) : (
-          <TutorDashboardView onNavigate={setActiveSection} />
+          <TutorDashboardView onNavigate={setActiveSection} onOpenAttendance={openAttendanceSession} />
         ))}
       {activeSection === 'tutors' && mode === 'admin' && <TutorManagementView />}
       {activeSection === 'students' && <StudentsWorkspaceView />}
       {activeSection === 'batches' && <BatchesWorkspaceView />}
+      {activeSection === 'attendance' && <AttendanceWorkspaceView initialSessionId={attendanceSessionId} />}
       {activeSection === 'settings' && mode === 'admin' && <CentreSettingsView />}
       {activeSection !== 'overview' &&
         activeSection !== 'tutors' &&
         activeSection !== 'students' &&
         activeSection !== 'batches' &&
+        activeSection !== 'attendance' &&
         activeSection !== 'settings' && (
         <section className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-8 text-center">
           <CalendarClock className="mx-auto h-8 w-8 text-[var(--tf-mode-primary)]" aria-hidden="true" />

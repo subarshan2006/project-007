@@ -70,7 +70,7 @@
 | **2** | Student & guardian management | 2 weeks | Student records | `[x] Complete` | [SPRINT_2_AUDIT.md](./docs/audits/SPRINT_2_AUDIT.md) |
 | **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[x] Complete` | [SPRINT_3_AUDIT.md](./docs/audits/SPRINT_3_AUDIT.md) |
 | **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[x] Complete` | [SPRINT_4_AUDIT.md](./docs/audits/SPRINT_4_AUDIT.md) |
-| **5** | Attendance management | 2 weeks | Reliable attendance | `[ ] Not Started` | `Pending` |
+| **5** | Attendance management | 2 weeks | Reliable attendance | `[x] Complete` | [SPRINT_5_AUDIT.md](./docs/audits/SPRINT_5_AUDIT.md) |
 | **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[ ] Not Started` | `Pending` |
 | **7** | Fee & payment management | 2 weeks | Financial tracking | `[ ] Not Started` | `Pending` |
 | **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[ ] Not Started` | `Pending` |
@@ -82,7 +82,7 @@
 ## 4. Pre-Implementation Risks & Decisions Checklist (Resolve Before Sprint 1 / In Sprint 0)
 
 - [ ] **Billing Policy:** Decide whether fees are per student, per batch, per subject, or a combination; define mid-month admission/exit and holidays policy.
-- [ ] **Attendance Policy:** Define whether `Leave` is distinct from `Absent` in attendance percentages and whether `Late` arrivals count as present.
+- [x] **Attendance Policy:** Decided & implemented in Sprint 5 — `LEAVE` defaults to excluded from attendance % (`EXCLUDE_FROM_ABSENCE`, configurable to `COUNT_AS_ABSENT`), and `LATE` defaults to counted as present (`COUNT_AS_PRESENT`, configurable to `HALF_DAY` or `COUNT_AS_ABSENT`) per tuition centre via `tenant_settings`.
 - [ ] **Guardian Messaging:** Define consent capture, primary-recipient rules, opt-out handling, and approved WhatsApp templates.
 - [x] **Tutor Permissions:** Decided & implemented in Sprint 4 — owners can delegate specific capabilities (`STUDENT_REGISTER`, `ATTENDANCE_CORRECT`, `PAYMENT_RECORD`, etc.) to tutors via `user_permission_overrides` without granting Admin Mode access.
 - [ ] **Centre Subscription Model:** Plan future SaaS subscription and usage limits, keeping platform billing strictly separate from tuition fee accounting.
@@ -212,18 +212,18 @@
 **Duration:** 2 weeks | **Focus:** Record accurate attendance against scheduled class sessions.
 
 #### Implementation Tasks
-- [ ] Select today's scheduled class and load eligible enrolled students.
-- [ ] Mark `Present`, `Absent`, `Late`, or `Leave`; support bulk mark-present (with confirmation safeguard) and individual overrides.
-- [ ] Finalize attendance with validation and database transaction handling.
-- [ ] Enforce uniqueness on `(class_session_id, student_id)` via database constraint.
-- [ ] Provide student, batch, date-range, and daily attendance history.
-- [ ] Record corrections with `old_value`, `new_value`, `actor`, `timestamp`, and `reason`.
-- [ ] Emit a durable outbox event for absent-notification processing **only after finalization**.
+- [x] Select today's scheduled class and load eligible enrolled students.
+- [x] Mark `Present`, `Absent`, `Late`, or `Leave`; support bulk mark-present (with confirmation safeguard) and individual overrides.
+- [x] Finalize attendance with validation and database transaction handling.
+- [x] Enforce uniqueness on `(class_session_id, student_id)` via database constraint.
+- [x] Provide student, batch, date-range, and daily attendance history.
+- [x] Record corrections with `old_value`, `new_value`, `actor`, `timestamp`, and `reason`.
+- [x] Emit a durable outbox event for absent-notification processing **only after finalization**.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Double submit; missed attendance; cancelled session cannot be marked; student not eligible for session.
-- [ ] Approved leave; late arrival; class spans midnight; student joins/transfers mid-period.
-- [ ] Two tutors edit concurrently; network drops during submit; accidental bulk present; edit after alert queued; empty session.
+- [x] Double submit; missed attendance; cancelled session cannot be marked; student not eligible for session.
+- [x] Approved leave; late arrival; class spans midnight; student joins/transfers mid-period.
+- [x] Two tutors edit concurrently; network drops during submit; accidental bulk present; edit after alert queued; empty session.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Attendance is session-based; duplicates prevented; cancelled sessions blocked; corrections audited; bulk marking works; history/summaries accurate; retries create no duplicates.

@@ -20,8 +20,10 @@ import type { NavSectionId } from '../../app/AppShell';
 
 export function AdminDashboardView({
   onNavigate,
+  onOpenAttendance,
 }: {
   onNavigate: (section: NavSectionId) => void;
+  onOpenAttendance?: (sessionId: string) => void;
 }) {
   const { centre } = useAuth();
   const [dashboard, setDashboard] = useState<AdminDashboardDto | null>(null);
@@ -215,9 +217,18 @@ export function AdminDashboardView({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-xs text-[var(--tf-text-secondary)]">{s.sessionDate}</span>
-                    <StatusBadge tone={s.hasAttendance ? 'present' : 'late'}>
-                      {s.hasAttendance ? 'ATTENDANCE MARKED' : 'AWAITING ATTENDANCE'}
+                    <StatusBadge tone={s.attendanceFinalized ? 'present' : 'late'}>
+                      {s.attendanceFinalized ? 'FINALIZED' : s.hasAttendance ? 'DRAFT' : 'AWAITING ATTENDANCE'}
                     </StatusBadge>
+                    {onOpenAttendance && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAttendance(s.id)}
+                        className="rounded border border-[var(--tf-border-input)] px-2 py-0.5 text-xs font-semibold text-[var(--tf-navy-900)] hover:bg-[var(--tf-bg-subtle)]"
+                      >
+                        Register
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

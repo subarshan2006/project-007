@@ -712,6 +712,33 @@ export function StudentProfilePanel({
                 <div className="rounded-lg bg-[#FEF3C7] p-3 text-[#92400E]"><div className="text-xs">Late</div><div className="text-lg font-bold">{attendance.lateCount}</div></div>
                 <div className="rounded-lg bg-[#E0F2FE] p-3 text-[#075985]"><div className="text-xs">Leave</div><div className="text-lg font-bold">{attendance.leaveCount}</div></div>
               </div>
+              {attendance.records.length > 0 ? (
+                <div className="space-y-2 pt-2">
+                  {attendance.records.map((item) => (
+                    <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] p-3">
+                      <div>
+                        <div className="font-semibold text-[var(--tf-text-primary)]">{item.title}</div>
+                        <div className="font-mono text-xs text-[var(--tf-text-secondary)]">{item.timestamp}</div>
+                      </div>
+                      <StatusBadge
+                        tone={
+                          item.status.startsWith('PRESENT')
+                            ? 'present'
+                            : item.status.startsWith('ABSENT')
+                              ? 'absent'
+                              : item.status.startsWith('LATE')
+                                ? 'late'
+                                : 'leave'
+                        }
+                      >
+                        {item.status}
+                      </StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--tf-text-muted)]">No attendance sessions recorded yet for this student.</p>
+              )}
             </div>
           )}
 

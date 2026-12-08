@@ -268,23 +268,40 @@ erDiagram
 - **Table Added:** `user_permission_overrides` (`id`, `tenant_id`, `user_id`, `permission_id`, `effect` `GRANT`/`REVOKE`, `granted_by_user_id`, `created_at`, `updated_at`), with `UNIQUE (tenant_id, user_id, permission_id)` and composite foreign key `(tenant_id, user_id) -> tenant_memberships(tenant_id, user_id) ON DELETE CASCADE`.
 - **Live Authority Resolution:** `UserAuthorityResolver` merges `user_roles -> role_permissions` with per-user `GRANT`/`REVOKE` overrides on every request so role and permission updates take effect immediately on active tokens.
 
-## 6. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 6. Sprint 5 Attendance & Corrections Schema (`V7__sprint5_attendance_schema.sql`)
+
+```mermaid
+erDiagram
+    class_sessions ||--o{ attendance_records : "records"
+    batches ||--o{ attendance_records : "scopes"
+    students ||--o{ attendance_records : "marks"
+    attendance_records ||--o{ attendance_corrections : "audits"
+```
+
+- **Schema Additions (`V7`):**
+  - `tenant_settings.attendance_leave_policy` (`EXCLUDE_FROM_ABSENCE` default or `COUNT_AS_ABSENT`).
+  - `class_sessions` (`attendance_finalized`, `attendance_finalized_at`, `attendance_finalized_by_user_id`, `attendance_version`).
+  - `attendance_records` (`PRESENT`, `ABSENT`, `LATE`, `LEAVE`, `@Version` optimistic lock, `UNIQUE (class_session_id, student_id)`, composite tenant FKs to `class_sessions`, `batches`, and `students`).
+  - `attendance_corrections` (`old_status`, `new_status`, `old_remarks`, `new_remarks`, `actor_user_id`, `reason`, `alert_superseded`, `corrected_at`).
+- **Transactional Outbox Integration:** `ATTENDANCE_ABSENT_FINALIZED` events in `outbox_events` are inserted **only** on session finalization (never drafts); post-finalization corrections cancelling an `ABSENT` record supersede `PENDING` outbox rows (`CANCELLED`) and record `ATTENDANCE_ABSENT_SUPERSEDED`.
+
+## 7. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
-| Tenant | 0–1 | `tenants`, `tenant_settings` |
+| Tenant | 0–5 | `tenants`, `tenant_settings` |
 | Authentication | 0–4 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `user_permission_overrides`, `tenant_memberships`, `auth_sessions`, `auth_tokens` |
 | Audit / Reliability | 0 | `audit_logs`, `idempotency_records`, `outbox_events`, `background_job_logs` |
 | Student | 2 | `students`, `guardians`, `student_guardians` |
 | Tutor | 3–4 | `tutor_profiles`, `tutor_batch_assignments` |
-| Batch & Timetable | 3 | `batches`, `batch_students`, `class_schedules`, `class_sessions`, `holidays` |
+| Batch & Timetable | 3–5 | `batches`, `batch_students`, `class_schedules`, `class_sessions`, `holidays` |
 | Attendance | 5 | `attendance_records`, `attendance_corrections` |
 | Notifications | 6 | `notification_templates`, `notifications`, `notification_attempts`, `webhook_events` |
 | Fees & Payments | 7 | `fee_structures`, `fee_invoices`, `invoice_items`, `payments`, `payment_allocations`, `payment_adjustments` |
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 7. Flyway Migration & Rollback Considerations
+## 8. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:

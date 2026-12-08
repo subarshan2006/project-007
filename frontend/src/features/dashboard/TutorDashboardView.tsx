@@ -25,8 +25,10 @@ const DELEGATED_ADMIN_CAPABILITIES: { code: string; label: string }[] = [
 
 export function TutorDashboardView({
   onNavigate,
+  onOpenAttendance,
 }: {
   onNavigate: (section: NavSectionId) => void;
+  onOpenAttendance?: (sessionId: string) => void;
 }) {
   const { user, refreshUser } = useAuth();
   const [dashboard, setDashboard] = useState<TutorDashboardDto | null>(null);
@@ -236,7 +238,18 @@ export function TutorDashboardView({
                       {s.sessionDate} • {s.room ? `Room ${s.room}` : 'Assigned Session'}
                     </div>
                   </div>
-                  <StatusBadge tone="late">ATTENDANCE PENDING</StatusBadge>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge tone="late">{s.hasAttendance ? 'DRAFT SAVED' : 'ATTENDANCE PENDING'}</StatusBadge>
+                    {onOpenAttendance && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAttendance(s.id)}
+                        className="rounded bg-[var(--tf-sky-700)] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[var(--tf-sky-800)]"
+                      >
+                        Mark Now
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

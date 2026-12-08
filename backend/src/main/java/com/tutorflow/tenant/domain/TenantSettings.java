@@ -34,6 +34,9 @@ public class TenantSettings {
     @Column(name = "attendance_late_policy", nullable = false, length = 40)
     private String attendanceLatePolicy = "COUNT_AS_PRESENT";
 
+    @Column(name = "attendance_leave_policy", nullable = false, length = 40)
+    private String attendanceLeavePolicy = "EXCLUDE_FROM_ABSENCE";
+
     @Column(name = "billing_mode", nullable = false, length = 40)
     private String billingMode = "PER_BATCH";
 
@@ -90,6 +93,14 @@ public class TenantSettings {
 
     public void setAttendanceLatePolicy(String attendanceLatePolicy) {
         this.attendanceLatePolicy = attendanceLatePolicy;
+    }
+
+    public String getAttendanceLeavePolicy() {
+        return attendanceLeavePolicy;
+    }
+
+    public void setAttendanceLeavePolicy(String attendanceLeavePolicy) {
+        this.attendanceLeavePolicy = attendanceLeavePolicy;
     }
 
     public String getBillingMode() {

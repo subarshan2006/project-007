@@ -886,6 +886,15 @@ public class BatchService implements StudentBatchTabPort {
     }
 
     @Transactional(readOnly = true)
+    public Map<UUID, String> findBatchNamesByIds(UUID tenantId, Collection<UUID> batchIds) {
+        if (batchIds == null || batchIds.isEmpty()) {
+            return Map.of();
+        }
+        return batchRepository.findByTenantIdAndIdIn(tenantId, batchIds).stream()
+                .collect(Collectors.toMap(Batch::getId, Batch::getName));
+    }
+
+    @Transactional(readOnly = true)
     public List<UUID> findActiveBatchIdsForStudent(UUID tenantId, UUID studentId) {
         return batchStudentRepository
                 .findByTenantIdAndStudentIdAndStatus(tenantId, studentId, EnrollmentStatus.ACTIVE)

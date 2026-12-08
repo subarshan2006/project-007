@@ -13,6 +13,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface ClassSessionRepository extends JpaRepository<ClassSession, UUID> {
     Optional<ClassSession> findByIdAndTenantId(UUID id, UUID tenantId);
 
+    List<ClassSession> findByTenantIdAndIdIn(UUID tenantId, java.util.Collection<UUID> ids);
+
     Optional<ClassSession> findByTenantIdAndScheduleIdAndSessionDate(
             UUID tenantId,
             UUID scheduleId,

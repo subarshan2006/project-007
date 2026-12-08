@@ -177,6 +177,12 @@ public class TenantService {
         if (StringUtils.hasText(command.currencyCode())) {
             settings.setCurrencyCode(normalizeCurrency(command.currencyCode()));
         }
+        if (StringUtils.hasText(command.attendanceLatePolicy())) {
+            settings.setAttendanceLatePolicy(normalizeLatePolicy(command.attendanceLatePolicy()));
+        }
+        if (StringUtils.hasText(command.attendanceLeavePolicy())) {
+            settings.setAttendanceLeavePolicy(normalizeLeavePolicy(command.attendanceLeavePolicy()));
+        }
 
         if (tenant.getNormalizedName() != null && tenant.getNormalizedPhone() != null
                 && tenantRepository.existsByNormalizedNameAndNormalizedPhoneAndIdNot(
@@ -320,6 +326,38 @@ public class TenantService {
         return upper;
     }
 
+    private String normalizeLatePolicy(String rawPolicy) {
+        String upper = rawPolicy.trim().toUpperCase(Locale.ROOT);
+        if (!upper.equals("COUNT_AS_PRESENT") && !upper.equals("HALF_DAY") && !upper.equals("COUNT_AS_ABSENT")) {
+            throw new ApiException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "One or more request fields failed validation.",
+                    null,
+                    List.of(new GlobalExceptionHandler.FieldViolation(
+                            "attendanceLatePolicy",
+                            "Must be COUNT_AS_PRESENT, HALF_DAY, or COUNT_AS_ABSENT."
+                    ))
+            );
+        }
+        return upper;
+    }
+
+    private String normalizeLeavePolicy(String rawPolicy) {
+        String upper = rawPolicy.trim().toUpperCase(Locale.ROOT);
+        if (!upper.equals("EXCLUDE_FROM_ABSENCE") && !upper.equals("COUNT_AS_ABSENT")) {
+            throw new ApiException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "One or more request fields failed validation.",
+                    null,
+                    List.of(new GlobalExceptionHandler.FieldViolation(
+                            "attendanceLeavePolicy",
+                            "Must be EXCLUDE_FROM_ABSENCE or COUNT_AS_ABSENT."
+                    ))
+            );
+        }
+        return upper;
+    }
+
     private static String randomSuffix(int length) {
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) {
@@ -338,6 +376,8 @@ public class TenantService {
         map.put("timezone", tenant.getTimezone());
         map.put("status", tenant.getStatus().name());
         map.put("currencyCode", settings.getCurrencyCode());
+        map.put("attendanceLatePolicy", settings.getAttendanceLatePolicy());
+        map.put("attendanceLeavePolicy", settings.getAttendanceLeavePolicy());
         return map;
     }
 
@@ -360,7 +400,20 @@ public class TenantService {
             String phone,
             String address,
             String timezone,
-            String currencyCode
+            String currencyCode,
+            String attendanceLatePolicy,
+            String attendanceLeavePolicy
     ) {
+        public UpdateCentreCommand(
+                String name,
+                String ownerName,
+                String contactEmail,
+                String phone,
+                String address,
+                String timezone,
+                String currencyCode
+        ) {
+            this(name, ownerName, contactEmail, phone, address, timezone, currencyCode, null, null);
+        }
     }
 }

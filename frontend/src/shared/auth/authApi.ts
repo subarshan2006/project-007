@@ -69,6 +69,7 @@ export interface CentreProfile {
   timezone: string;
   currencyCode: string;
   attendanceLatePolicy: string;
+  attendanceLeavePolicy?: string;
   billingMode: string;
   whatsappEnabled: boolean;
   createdAt: string;
@@ -180,6 +181,8 @@ export interface UpdateCentrePayload {
   address?: string;
   timezone?: string;
   currencyCode?: string;
+  attendanceLatePolicy?: string;
+  attendanceLeavePolicy?: string;
 }
 
 export function registerCentre(payload: CentreRegistrationPayload): Promise<CentreRegistrationResponse> {

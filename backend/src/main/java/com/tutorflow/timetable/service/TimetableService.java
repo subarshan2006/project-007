@@ -795,23 +795,122 @@ public class TimetableService implements TutorSessionCleanupPort {
                 );
     }
 
+    @Transactional(readOnly = true)
+    public ClassSession requireAccessibleSessionForAttendance(UUID tenantId, UUID sessionId) {
+        ClassSession session = requireSession(tenantId, sessionId);
+        TenantContext ctx = TenantContextHolder.get().orElse(null);
+        if (ctx != null
+                && !ctx.hasPermission("ATTENDANCE_VIEW_ALL")
+                && !ctx.hasPermission("BATCH_VIEW_ALL")) {
+            assertCallerOwnsSession(tenantId, ctx, session);
+        }
+        return session;
+    }
+
+    @Transactional
+    public ClassSession markSessionAttendanceState(
+            UUID tenantId,
+            UUID sessionId,
+            Long expectedVersion,
+            boolean finalized,
+            UUID actorUserId,
+            Instant now
+    ) {
+        ClassSession session = requireSession(tenantId, sessionId);
+        if (session.getStatus() == SessionStatus.CANCELLED || session.getStatus() == SessionStatus.RESCHEDULED) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT,
+                    "Attendance cannot be marked for a " + session.getStatus().name().toLowerCase() + " session."
+            );
+        }
+        if (expectedVersion != null && expectedVersion != session.getAttendanceVersion()) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT,
+                    "Attendance for this session was modified concurrently. Please refresh and try again."
+            );
+        }
+        if (session.isAttendanceFinalized()) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT,
+                    "Attendance has already been finalized for this session. Use audited correction instead."
+            );
+        }
+
+        session.setHasAttendance(true);
+        session.setAttendanceVersion(session.getAttendanceVersion() + 1);
+        if (finalized) {
+            session.setAttendanceFinalized(true);
+            session.setAttendanceFinalizedAt(now);
+            session.setAttendanceFinalizedByUserId(actorUserId);
+            if (session.getStatus() == SessionStatus.SCHEDULED) {
+                session.setStatus(SessionStatus.COMPLETED);
+            }
+        }
+        return sessionRepository.save(session);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TimetableDtos.ClassSessionDto> listSessionsForDateScope(
+            UUID tenantId,
+            LocalDate date,
+            UUID restrictedTutorId
+    ) {
+        List<ClassSession> raw = sessionRepository.findByTenantIdAndSessionDateBetweenOrderByStartsAtAsc(
+                tenantId, date, date
+        );
+        List<ClassSession> filtered = restrictedTutorId == null
+                ? raw
+                : raw.stream().filter(s -> restrictedTutorId.equals(s.getTutorId())).toList();
+        return mapSessions(tenantId, filtered);
+    }
+
+    @Transactional(readOnly = true)
+    public TimetableDtos.ClassSessionDto toSessionDto(UUID tenantId, ClassSession session) {
+        return mapSessions(tenantId, List.of(session)).getFirst();
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, ClassSession> findSessionsMapByIds(UUID tenantId, java.util.Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return sessionRepository.findByTenantIdAndIdIn(tenantId, ids).stream()
+                .collect(Collectors.toMap(ClassSession::getId, s -> s));
+    }
+
+    @Transactional(readOnly = true)
+    public List<TimetableDtos.ClassSessionDto> listBatchSessionsInRange(
+            UUID tenantId,
+            UUID batchId,
+            LocalDate fromDate,
+            LocalDate toDate
+    ) {
+        List<ClassSession> rows = sessionRepository
+                .findByTenantIdAndBatchIdAndSessionDateBetweenOrderByStartsAtAsc(tenantId, batchId, fromDate, toDate);
+        return mapSessions(tenantId, rows);
+    }
+
     private ClassSession requireAccessibleSession(UUID tenantId, UUID sessionId) {
         ClassSession session = requireSession(tenantId, sessionId);
         TenantContext ctx = TenantContextHolder.get().orElse(null);
         if (ctx != null && !ctx.hasPermission("BATCH_VIEW_ALL")) {
-            UUID callerTutorId = batchService.resolveTutorIdForUser(tenantId, ctx.userId()).orElse(null);
-            Batch batch = batchService.requireBatch(tenantId, session.getBatchId());
-            boolean ownsSession = callerTutorId != null
-                    && (callerTutorId.equals(session.getTutorId())
-                            || callerTutorId.equals(batch.getAssignedTutorId()));
-            if (!ownsSession) {
-                throw new ApiException(
-                        ErrorCode.FORBIDDEN,
-                        "You can only access class sessions assigned to you."
-                );
-            }
+            assertCallerOwnsSession(tenantId, ctx, session);
         }
         return session;
+    }
+
+    private void assertCallerOwnsSession(UUID tenantId, TenantContext ctx, ClassSession session) {
+        UUID callerTutorId = batchService.resolveTutorIdForUser(tenantId, ctx.userId()).orElse(null);
+        Batch batch = batchService.requireBatch(tenantId, session.getBatchId());
+        boolean ownsSession = callerTutorId != null
+                && (callerTutorId.equals(session.getTutorId())
+                        || callerTutorId.equals(batch.getAssignedTutorId()));
+        if (!ownsSession) {
+            throw new ApiException(
+                    ErrorCode.FORBIDDEN,
+                    "You can only access class sessions assigned to you."
+            );
+        }
     }
 
     private void assertNoScheduleOverlaps(

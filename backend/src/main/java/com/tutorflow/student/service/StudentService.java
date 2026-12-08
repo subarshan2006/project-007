@@ -61,6 +61,7 @@ public class StudentService {
     private final AuditRecorder auditRecorder;
     private final IdempotencyService idempotencyService;
     private final ObjectProvider<StudentBatchTabPort> batchTabPortProvider;
+    private final ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider;
     private final Clock clock;
 
     public StudentService(
@@ -72,6 +73,7 @@ public class StudentService {
             AuditRecorder auditRecorder,
             IdempotencyService idempotencyService,
             ObjectProvider<StudentBatchTabPort> batchTabPortProvider,
+            ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider,
             Clock clock
     ) {
         this.studentRepository = studentRepository;
@@ -82,6 +84,7 @@ public class StudentService {
         this.auditRecorder = auditRecorder;
         this.idempotencyService = idempotencyService;
         this.batchTabPortProvider = batchTabPortProvider;
+        this.attendanceTabPortProvider = attendanceTabPortProvider;
         this.clock = clock;
     }
 
@@ -480,12 +483,19 @@ public class StudentService {
                 ? batchTabPort.findBatchSummariesForStudent(tenantId, studentId)
                 : List.of();
 
+        StudentAttendanceTabPort attendanceTabPort = attendanceTabPortProvider != null
+                ? attendanceTabPortProvider.getIfAvailable()
+                : null;
+        StudentDtos.AttendanceTabSection attendanceTab = attendanceTabPort != null
+                ? attendanceTabPort.buildAttendanceTabForStudent(tenantId, studentId)
+                : new StudentDtos.AttendanceTabSection("Sprint 5", 0, 0, 0, 0, 0, List.of());
+
         return new StudentDtos.StudentProfileResponse(
                 studentDto,
                 guardians,
                 lifecycleHistory,
                 new StudentDtos.BatchTabSection("Sprint 3", batchItems),
-                new StudentDtos.AttendanceTabSection("Sprint 5", 0, 0, 0, 0, 0, List.of()),
+                attendanceTab,
                 new StudentDtos.FeeTabSection(
                         "Sprint 7",
                         centre.currencyCode(),

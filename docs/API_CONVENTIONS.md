@@ -94,3 +94,14 @@ List endpoints return `PageResponse<T>`:
   - `POST /api/v1/centre/tutors/{userId}/disable`, `POST /api/v1/centre/tutors/{userId}/reactivate` — revokes sessions immediately while cleanly reassigning or clearing future unmarked sessions and preserving attended historical sessions.
 - **Mode Header & Fail-Closed Resolution:** Clients may pass `X-Workspace-Mode: ADMIN | TUTOR` as a UI workspace hint; `JwtAuthenticationFilter` clamps it strictly against `UserAuthorityResolver.resolveAvailableModes(...)` so tutors cannot elevate privileges via headers.
 
+## 10. Sprint 5 Attendance Management Contract
+- **Session Register & Marking Endpoints:**
+  - `GET /api/v1/attendance/sessions/{sessionId}` (`ATTENDANCE_MARK`, `ATTENDANCE_VIEW_ALL`, or `BATCH_VIEW_ASSIGNED`) — returns eligible students for `sessionDate`, saved draft/finalized rows, `attendanceVersion`, policies, and correction audit trail.
+  - `PUT /api/v1/attendance/sessions/{sessionId}/draft` (`ATTENDANCE_MARK`) — saves draft marks (`finalized = false`) without emitting absent notification outbox events; blocks cancelled/rescheduled/already-finalized sessions (`409 CONFLICT`).
+  - `POST /api/v1/attendance/sessions/{sessionId}/finalize` (`ATTENDANCE_MARK`, supports `Idempotency-Key` header) — validates all eligible students, checks `expectedVersion` + `confirmBulkMark` safeguard, sets session `COMPLETED` + `attendanceFinalized = true`, and writes `ATTENDANCE_ABSENT_FINALIZED` outbox events transactionally.
+  - `POST /api/v1/attendance/records/{recordId}/correct` (`ATTENDANCE_CORRECT`) — requires non-blank `reason`, writes immutable `attendance_corrections` audit row, reconciles/cancels `PENDING` absent outbox events, and emits `ATTENDANCE_ABSENT_SUPERSEDED` or new `ATTENDANCE_ABSENT_FINALIZED`.
+- **History & Policy Endpoints:**
+  - `GET /api/v1/attendance/history/daily?date=YYYY-MM-DD`, `GET /api/v1/attendance/history/batches/{batchId}`, `GET /api/v1/attendance/history/students/{studentId}`.
+  - `PATCH /api/v1/centre` supports configurable `attendanceLatePolicy` (`COUNT_AS_PRESENT`, `HALF_DAY`, `COUNT_AS_ABSENT`) and `attendanceLeavePolicy` (`EXCLUDE_FROM_ABSENCE`, `COUNT_AS_ABSENT`).
+
+

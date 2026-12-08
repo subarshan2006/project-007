@@ -63,6 +63,18 @@ public class ClassSession extends BaseTenantEntity {
     @Column(name = "has_attendance", nullable = false)
     private boolean hasAttendance = false;
 
+    @Column(name = "attendance_finalized", nullable = false)
+    private boolean attendanceFinalized = false;
+
+    @Column(name = "attendance_finalized_at")
+    private Instant attendanceFinalizedAt;
+
+    @Column(name = "attendance_finalized_by_user_id")
+    private UUID attendanceFinalizedByUserId;
+
+    @Column(name = "attendance_version", nullable = false)
+    private long attendanceVersion = 0L;
+
     public UUID getBatchId() {
         return batchId;
     }
@@ -173,5 +185,37 @@ public class ClassSession extends BaseTenantEntity {
 
     public void setHasAttendance(boolean hasAttendance) {
         this.hasAttendance = hasAttendance;
+    }
+
+    public boolean isAttendanceFinalized() {
+        return attendanceFinalized;
+    }
+
+    public void setAttendanceFinalized(boolean attendanceFinalized) {
+        this.attendanceFinalized = attendanceFinalized;
+    }
+
+    public Instant getAttendanceFinalizedAt() {
+        return attendanceFinalizedAt;
+    }
+
+    public void setAttendanceFinalizedAt(Instant attendanceFinalizedAt) {
+        this.attendanceFinalizedAt = attendanceFinalizedAt;
+    }
+
+    public UUID getAttendanceFinalizedByUserId() {
+        return attendanceFinalizedByUserId;
+    }
+
+    public void setAttendanceFinalizedByUserId(UUID attendanceFinalizedByUserId) {
+        this.attendanceFinalizedByUserId = attendanceFinalizedByUserId;
+    }
+
+    public long getAttendanceVersion() {
+        return attendanceVersion;
+    }
+
+    public void setAttendanceVersion(long attendanceVersion) {
+        this.attendanceVersion = attendanceVersion;
     }
 }

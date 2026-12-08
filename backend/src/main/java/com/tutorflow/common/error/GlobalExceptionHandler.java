@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -60,6 +61,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "One or more request parameters failed validation.",
                 request.getRequestURI(),
                 violations
+        );
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ProblemDetail handleOptimisticLock(
+            ObjectOptimisticLockingFailureException ex,
+            HttpServletRequest request
+    ) {
+        return buildProblem(
+                ErrorCode.CONFLICT,
+                "Concurrent modification detected. Please refresh and try again.",
+                request.getRequestURI(),
+                null
         );
     }
 

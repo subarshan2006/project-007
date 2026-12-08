@@ -54,7 +54,9 @@ public class CentreController {
                         request.phone(),
                         request.address(),
                         request.timezone(),
-                        request.currencyCode()
+                        request.currencyCode(),
+                        request.attendanceLatePolicy(),
+                        request.attendanceLeavePolicy()
                 )
         );
         return ResponseEntity.ok(updated);
@@ -77,7 +79,9 @@ public class CentreController {
             @Size(min = 7, max = 32) String phone,
             @Size(min = 5, max = 500) String address,
             @Size(max = 64) String timezone,
-            @Size(min = 3, max = 10) String currencyCode
+            @Size(min = 3, max = 10) String currencyCode,
+            @Size(max = 40) String attendanceLatePolicy,
+            @Size(max = 40) String attendanceLeavePolicy
     ) {
     }
 }

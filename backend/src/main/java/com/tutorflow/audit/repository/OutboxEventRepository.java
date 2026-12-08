@@ -15,4 +15,15 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
             Instant threshold,
             Pageable pageable
     );
+
+    List<OutboxEvent> findByTenantIdAndAggregateTypeAndAggregateIdOrderByCreatedAtDesc(
+            UUID tenantId,
+            String aggregateType,
+            String aggregateId
+    );
+
+    List<OutboxEvent> findByTenantIdAndEventTypeOrderByCreatedAtDesc(
+            UUID tenantId,
+            String eventType
+    );
 }

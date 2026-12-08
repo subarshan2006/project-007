@@ -33,6 +33,12 @@ export function CentreSettingsView() {
   const [address, setAddress] = useState(centre?.address ?? '');
   const [timezone, setTimezone] = useState(centre?.timezone ?? 'Asia/Kolkata');
   const [currencyCode, setCurrencyCode] = useState(centre?.currencyCode ?? 'INR');
+  const [attendanceLatePolicy, setAttendanceLatePolicy] = useState(
+    centre?.attendanceLatePolicy ?? 'COUNT_AS_PRESENT'
+  );
+  const [attendanceLeavePolicy, setAttendanceLeavePolicy] = useState(
+    centre?.attendanceLeavePolicy ?? 'EXCLUDE_FROM_ABSENCE'
+  );
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'present' | 'absent'; text: string } | null>(null);
@@ -81,6 +87,8 @@ export function CentreSettingsView() {
       setAddress(centre.address);
       setTimezone(centre.timezone);
       setCurrencyCode(centre.currencyCode);
+      setAttendanceLatePolicy(centre.attendanceLatePolicy);
+      setAttendanceLeavePolicy(centre.attendanceLeavePolicy ?? 'EXCLUDE_FROM_ABSENCE');
     }
   }, [centre]);
 
@@ -97,6 +105,8 @@ export function CentreSettingsView() {
         address,
         timezone,
         currencyCode,
+        attendanceLatePolicy,
+        attendanceLeavePolicy,
       });
       updateCentreState(updated);
       setFeedback({ tone: 'present', text: 'Centre profile and settings saved.' });
@@ -250,6 +260,35 @@ export function CentreSettingsView() {
               onChange={(e) => setCurrencyCode(e.target.value.toUpperCase())}
               className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 font-mono text-sm"
             />
+          </div>
+          <div>
+            <label htmlFor="centre-late-policy" className="block text-xs font-semibold text-[var(--tf-text-primary)]">
+              Attendance Late Policy
+            </label>
+            <select
+              id="centre-late-policy"
+              value={attendanceLatePolicy}
+              onChange={(e) => setAttendanceLatePolicy(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+            >
+              <option value="COUNT_AS_PRESENT">Count Late as Present (100%)</option>
+              <option value="HALF_DAY">Count Late as Half-Day (50%)</option>
+              <option value="COUNT_AS_ABSENT">Count Late as Absent (0%)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="centre-leave-policy" className="block text-xs font-semibold text-[var(--tf-text-primary)]">
+              Attendance Leave Policy
+            </label>
+            <select
+              id="centre-leave-policy"
+              value={attendanceLeavePolicy}
+              onChange={(e) => setAttendanceLeavePolicy(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+            >
+              <option value="EXCLUDE_FROM_ABSENCE">Exclude Approved Leave from %</option>
+              <option value="COUNT_AS_ABSENT">Include Leave in Total Sessions (0%)</option>
+            </select>
           </div>
 
           <div className="sm:col-span-2 flex justify-end">
