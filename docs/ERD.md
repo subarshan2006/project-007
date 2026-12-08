@@ -237,7 +237,26 @@ erDiagram
 
 - **Tenant-Scoped Integrity:** `UNIQUE (tenant_id, admission_number)` + `uq_students_tenant_admission_lower`, `UNIQUE (tenant_id, normalized_primary_phone)`, `UNIQUE (tenant_id, student_id, guardian_id)`, and composite foreign keys `(tenant_id, student_id)` and `(tenant_id, guardian_id)` preventing cross-tenant joins at the database layer.
 
-## 4. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 4. Sprint 3 Batch & Timetable Schema (`V5__sprint3_batch_timetable_schema.sql`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ tutor_profiles : "owns"
+    tenants ||--o{ batches : "isolates"
+    tutor_profiles ||--o{ batches : "assigned to"
+    batches ||--o{ tutor_batch_assignments : "history"
+    batches ||--o{ batch_students : "enrolls"
+    students ||--o{ batch_students : "enrolled in"
+    batches ||--o{ class_schedules : "recurring slots"
+    batches ||--o{ holidays : "optional scope"
+    batches ||--o{ class_sessions : "materializes"
+    class_schedules ||--o{ class_sessions : "generates"
+```
+
+- **Tables Added:** `tutor_profiles`, `batches`, `tutor_batch_assignments`, `batch_students`, `class_schedules`, `holidays`, and `class_sessions`.
+- **Integrity & Determinism:** `uq_batches_tenant_name_lower`, `uq_batch_students_active`, `uq_holiday_centre_date`, `uq_holiday_batch_date`, `uq_class_sessions_schedule_date` (prevents duplicate recurring session generation), and composite `(tenant_id, ...)` foreign keys across all relationships.
+
+## 5. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
@@ -253,14 +272,15 @@ erDiagram
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 5. Flyway Migration & Rollback Considerations
+## 6. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 2 (`V4`) in non-production environments, clean rollback drops `student_guardians`, `guardians`, and `students` in reverse FK order.
+  4. For Sprint 3 (`V5`) in non-production environments, clean rollback drops `class_sessions`, `holidays`, `class_schedules`, `batch_students`, `tutor_batch_assignments`, `batches`, and `tutor_profiles` in reverse FK order.
+  5. For Sprint 2 (`V4`) in non-production environments, clean rollback drops `student_guardians`, `guardians`, and `students` in reverse FK order.
   5. For Sprint 1 (`V3`) in non-production environments, clean rollback drops `auth_tokens`, `auth_sessions`, `uq_users_email_lower`, `uq_tenants_name_phone`, `uq_tenants_code_lower`, and the added `tenants` columns before rolling back `V2`/`V1`.
   6. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).
 
