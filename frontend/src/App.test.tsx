@@ -510,4 +510,190 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       expect(screen.getByRole('button', { name: /^Archive$/i })).toBeInTheDocument();
     });
   });
+
+  it('supports Batches & Timetable management, weekly schedule creation, and deterministic session generation', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    const batchA = {
+      id: '88888888-8888-8888-8888-888888888888',
+      name: 'Grade 10 Evening Maths',
+      code: 'G10-MTH',
+      subjects: ['Mathematics'],
+      grade: 'Grade 10',
+      capacity: 25,
+      assignedTutor: {
+        id: '99999999-9999-9999-9999-999999999999',
+        fullName: 'Prof. Arvind Rao',
+        email: 'arvind@apex.in',
+        status: 'ACTIVE',
+      },
+      defaultRoom: 'Room 101',
+      status: 'ACTIVE',
+      activeEnrollmentCount: 1,
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-08T10:00:00Z',
+    };
+
+    const schedules: Array<Record<string, unknown>> = [];
+    const sessions: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              user: MOCK_SESSION.user,
+              centre: MOCK_CENTRE,
+              sessionId: MOCK_SESSION.sessionId,
+            }),
+        } as Response;
+      }
+
+      if (url.includes('/api/v1/batches?') && method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [batchA],
+              page: 0,
+              size: 50,
+              totalElements: 1,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith(`/api/v1/batches/${batchA.id}`) && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(batchA) } as Response;
+      }
+
+      if (url.endsWith('/api/v1/tutors')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify([{ ...batchA.assignedTutor, subjects: ['Mathematics'], createdAt: '2026-12-01T10:00:00Z' }]),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/holidays')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([]) } as Response;
+      }
+
+      if (url.includes('/api/v1/class-sessions?')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(sessions) } as Response;
+      }
+
+      if (url.endsWith(`/api/v1/batches/${batchA.id}/enrollments`)) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([]) } as Response;
+      }
+
+      if (url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [],
+              page: 0,
+              size: 100,
+              totalElements: 0,
+              totalPages: 0,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith(`/api/v1/batches/${batchA.id}/schedules`) && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(schedules) } as Response;
+      }
+
+      if (url.endsWith(`/api/v1/batches/${batchA.id}/schedules`) && method === 'POST') {
+        const nextSched = {
+          id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+          batchId: batchA.id,
+          dayOfWeek: 'MONDAY',
+          startTime: '17:00:00',
+          endTime: '18:30:00',
+          spansNextDay: false,
+          effectiveFrom: '2026-12-08',
+          room: 'Room 101',
+          active: true,
+        };
+        schedules.push(nextSched);
+        return { ok: true, status: 201, text: async () => JSON.stringify(nextSched) } as Response;
+      }
+
+      if (url.endsWith(`/api/v1/batches/${batchA.id}/sessions/generate`) && method === 'POST') {
+        const genSess = {
+          id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          batchId: batchA.id,
+          batchName: batchA.name,
+          sessionDate: '2026-12-14',
+          startsAt: '2026-12-14T11:30:00Z',
+          endsAt: '2026-12-14T13:00:00Z',
+          timezone: 'Asia/Kolkata',
+          room: 'Room 101',
+          sessionType: 'RECURRING',
+          status: 'SCHEDULED',
+          hasAttendance: false,
+        };
+        sessions.push(genSess);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              batchId: batchA.id,
+              fromDate: '2026-12-08',
+              toDate: '2027-01-05',
+              createdCount: 1,
+              alreadyExistingCount: 0,
+              skippedHolidayCount: 0,
+              sessions: [genSess],
+            }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 3 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Batches & Timetable/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Batches & Timetable/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Grade 10 Evening Maths')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Manage Batch & Timetable/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Weekly Timetable/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Weekly Timetable/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Add Slot/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Recurring schedule slot added/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Class Sessions/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Generated 1 sessions/i)).toBeInTheDocument();
+    });
+  });
 });

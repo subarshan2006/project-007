@@ -25,7 +25,9 @@ class ModularBoundariesTest {
                         "import com.tutorflow.tenant.",
                         "import com.tutorflow.identity.",
                         "import com.tutorflow.audit.",
-                        "import com.tutorflow.student."
+                        "import com.tutorflow.student.",
+                        "import com.tutorflow.batch.",
+                        "import com.tutorflow.timetable."
                 )
         );
     }
@@ -34,7 +36,12 @@ class ModularBoundariesTest {
     void tenantModuleDoesNotDependOnIdentity() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("tenant"),
-                List.of("import com.tutorflow.identity.", "import com.tutorflow.student.")
+                List.of(
+                        "import com.tutorflow.identity.",
+                        "import com.tutorflow.student.",
+                        "import com.tutorflow.batch.",
+                        "import com.tutorflow.timetable."
+                )
         );
     }
 
@@ -45,7 +52,9 @@ class ModularBoundariesTest {
                 List.of(
                         "import com.tutorflow.tenant.",
                         "import com.tutorflow.identity.",
-                        "import com.tutorflow.student."
+                        "import com.tutorflow.student.",
+                        "import com.tutorflow.batch.",
+                        "import com.tutorflow.timetable."
                 )
         );
     }
@@ -54,6 +63,26 @@ class ModularBoundariesTest {
     void studentModuleDoesNotDependOnIdentity() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("student"),
+                List.of(
+                        "import com.tutorflow.identity.",
+                        "import com.tutorflow.batch.",
+                        "import com.tutorflow.timetable."
+                )
+        );
+    }
+
+    @Test
+    void batchModuleDoesNotDependOnTimetableOrIdentity() throws IOException {
+        assertForbiddenImports(
+                SOURCE_ROOT.resolve("batch"),
+                List.of("import com.tutorflow.identity.", "import com.tutorflow.timetable.")
+        );
+    }
+
+    @Test
+    void timetableModuleDoesNotDependOnIdentity() throws IOException {
+        assertForbiddenImports(
+                SOURCE_ROOT.resolve("timetable"),
                 List.of("import com.tutorflow.identity.")
         );
     }

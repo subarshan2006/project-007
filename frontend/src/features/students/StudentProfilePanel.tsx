@@ -681,9 +681,25 @@ export function StudentProfilePanel({
           )}
 
           {activeTab === 'batches' && (
-            <div className="text-sm text-[var(--tf-text-secondary)]">
+            <div className="space-y-3 text-sm text-[var(--tf-text-secondary)]">
               <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Enrolled Batches ({batches.items.length})</h2>
-              <p className="mt-2">Batch enrollments and effective transfer dates are managed in {batches.sprintTarget}.</p>
+              {batches.items.length === 0 ? (
+                <p>No batch enrollments recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {batches.items.map((item) => (
+                    <div key={`${item.id}-${item.timestamp}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] p-3">
+                      <div>
+                        <div className="font-semibold text-[var(--tf-text-primary)]">{item.title}</div>
+                        <div className="font-mono text-xs text-[var(--tf-text-secondary)]">{item.timestamp}</div>
+                      </div>
+                      <StatusBadge tone={item.status === 'ACTIVE' ? 'present' : item.status === 'TRANSFERRED' ? 'late' : 'neutral'}>
+                        {item.status}
+                      </StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

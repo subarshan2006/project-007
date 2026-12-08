@@ -103,6 +103,24 @@ public final class StudentDtos {
         }
     }
 
+    public record StudentBrief(
+            UUID id,
+            String fullName,
+            String admissionNumber,
+            String grade,
+            StudentStatus status
+    ) {
+        public static StudentBrief from(Student student) {
+            return new StudentBrief(
+                    student.getId(),
+                    student.getFullName(),
+                    student.getAdmissionNumber(),
+                    student.getGrade(),
+                    student.getStatus()
+            );
+        }
+    }
+
     public record LinkedStudentBrief(
             UUID studentId,
             String fullName,
