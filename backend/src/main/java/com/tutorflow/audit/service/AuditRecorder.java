@@ -94,6 +94,21 @@ public class AuditRecorder {
         return PageResponse.from(mapped);
     }
 
+    @Transactional(readOnly = true)
+    public PageResponse<AuditLogView> findEntityAuditLogs(
+            UUID tenantId,
+            String entityType,
+            String entityId,
+            int page,
+            int size
+    ) {
+        Pageable pageable = PageResponse.boundedPageable(page, size, null);
+        Page<AuditLogView> mapped = auditLogRepository
+                .findByTenantIdAndEntityTypeAndEntityIdOrderByCreatedAtDesc(tenantId, entityType, entityId, pageable)
+                .map(AuditLogView::from);
+        return PageResponse.from(mapped);
+    }
+
     private AuditLog buildEntry(
             UUID tenantId,
             UUID actorUserId,

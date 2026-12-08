@@ -21,7 +21,12 @@ class ModularBoundariesTest {
     void commonModuleDoesNotImportDomainModules() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("common"),
-                List.of("import com.tutorflow.tenant.", "import com.tutorflow.identity.", "import com.tutorflow.audit.")
+                List.of(
+                        "import com.tutorflow.tenant.",
+                        "import com.tutorflow.identity.",
+                        "import com.tutorflow.audit.",
+                        "import com.tutorflow.student."
+                )
         );
     }
 
@@ -29,7 +34,7 @@ class ModularBoundariesTest {
     void tenantModuleDoesNotDependOnIdentity() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("tenant"),
-                List.of("import com.tutorflow.identity.")
+                List.of("import com.tutorflow.identity.", "import com.tutorflow.student.")
         );
     }
 
@@ -37,7 +42,19 @@ class ModularBoundariesTest {
     void auditModuleDoesNotDependOnTenantOrIdentity() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("audit"),
-                List.of("import com.tutorflow.tenant.", "import com.tutorflow.identity.")
+                List.of(
+                        "import com.tutorflow.tenant.",
+                        "import com.tutorflow.identity.",
+                        "import com.tutorflow.student."
+                )
+        );
+    }
+
+    @Test
+    void studentModuleDoesNotDependOnIdentity() throws IOException {
+        assertForbiddenImports(
+                SOURCE_ROOT.resolve("student"),
+                List.of("import com.tutorflow.identity.")
         );
     }
 

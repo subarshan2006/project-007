@@ -71,3 +71,8 @@ List endpoints return `PageResponse<T>`:
 - **Authenticated Session & Profile Endpoints:** `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`, `POST /api/v1/auth/logout-all`, `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}`.
 - **Tenant-Scoped Centre Endpoints:** `GET /api/v1/centre`, `PATCH /api/v1/centre`, `GET /api/v1/centre/audit-logs`, `GET /api/v1/centre/members`, `PATCH /api/v1/centre/members/{userId}/status`.
 - **Security Headers & Rate Limiting:** `429 RATE_LIMIT_EXCEEDED` responses include `Retry-After` (seconds) and `retryAfterSeconds`. Any `X-Tenant-Id` header or `tenantId` query parameter that conflicts with the authenticated session's resolved tenant is rejected with `403 FORBIDDEN`.
+
+## 7. Sprint 2 Student & Guardian Contract
+- **Student Endpoints:** `POST /api/v1/students` (supports `Idempotency-Key`), `GET /api/v1/students` (query/status/grade/subject filters + `PageResponse`), `GET /api/v1/students/{studentId}`, `GET /api/v1/students/{studentId}/profile`, `PATCH /api/v1/students/{studentId}`, `POST /api/v1/students/{studentId}/deactivate`, `POST /api/v1/students/{studentId}/archive`, `POST /api/v1/students/{studentId}/rejoin`.
+- **Guardian & Relationship Endpoints:** `POST /api/v1/guardians`, `GET /api/v1/guardians`, `GET /api/v1/guardians/{guardianId}`, `PATCH /api/v1/guardians/{guardianId}`, `POST /api/v1/students/{studentId}/guardians`, `PATCH /api/v1/students/{studentId}/guardians/{guardianId}`, `DELETE /api/v1/students/{studentId}/guardians/{guardianId}`.
+- **Authorization:** Read routes require `STUDENT_VIEW_ALL`; registration/edits/linking require `STUDENT_REGISTER`; deactivate/archive/rejoin transitions require `STUDENT_ARCHIVE`.

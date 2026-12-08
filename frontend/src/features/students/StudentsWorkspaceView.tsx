@@ -1,0 +1,701 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  Plus,
+  Search,
+  Users,
+} from 'lucide-react';
+import { ApiError } from '../../shared/api/apiClient';
+import { StatusBadge } from '../../shared/ui/StatusBadge';
+import { StudentProfilePanel } from './StudentProfilePanel';
+import {
+  type GuardianConsentStatus,
+  type GuardianDto,
+  type GuardianRelationship,
+  type StudentDto,
+  type StudentStatus,
+  createGuardian,
+  createStudent,
+  fetchGuardians,
+  fetchStudents,
+  updateGuardian,
+} from './studentsApi';
+
+type SubView = 'students' | 'guardians';
+
+const RELATIONSHIPS: GuardianRelationship[] = [
+  'MOTHER',
+  'FATHER',
+  'LEGAL_GUARDIAN',
+  'GRANDPARENT',
+  'SIBLING',
+  'RELATIVE',
+  'OTHER',
+];
+
+function studentTone(status: StudentStatus) {
+  if (status === 'ACTIVE') return 'present';
+  if (status === 'INACTIVE') return 'late';
+  return 'neutral';
+}
+
+function consentTone(status: GuardianConsentStatus) {
+  if (status === 'OPTED_IN') return 'present';
+  if (status === 'WITHDRAWN') return 'absent';
+  return 'neutral';
+}
+
+export function StudentsWorkspaceView() {
+  const [subView, setSubView] = useState<SubView>('students');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+
+  // Student filters & list
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StudentStatus | ''>('');
+  const [gradeFilter, setGradeFilter] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState('');
+  const [students, setStudents] = useState<StudentDto[]>([]);
+  const [loadingStudents, setLoadingStudents] = useState(true);
+
+  // Guardians list & filters
+  const [guardianQuery, setGuardianQuery] = useState('');
+  const [consentFilter, setConsentFilter] = useState<GuardianConsentStatus | ''>('');
+  const [whatsappFilter, setWhatsappFilter] = useState<'' | 'true' | 'false'>('');
+  const [guardians, setGuardians] = useState<GuardianDto[]>([]);
+
+  const [banner, setBanner] = useState<{ tone: 'present' | 'absent'; text: string } | null>(null);
+  const [showCreateStudent, setShowCreateStudent] = useState(false);
+  const [showCreateGuardian, setShowCreateGuardian] = useState(false);
+
+  // Create student form
+  const [fullName, setFullName] = useState('');
+  const [admissionNumber, setAdmissionNumber] = useState('');
+  const [schoolName, setSchoolName] = useState('');
+  const [grade, setGrade] = useState('');
+  const [subjectsText, setSubjectsText] = useState('');
+  const [joiningDate, setJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [guardianAttachMode, setGuardianAttachMode] = useState<'none' | 'existing' | 'new'>('new');
+  const [existingGuardianId, setExistingGuardianId] = useState('');
+  const [relationship, setRelationship] = useState<GuardianRelationship>('MOTHER');
+  const [gName, setGName] = useState('');
+  const [gPhone, setGPhone] = useState('');
+  const [gSecondaryPhone, setGSecondaryPhone] = useState('');
+  const [gWhatsappEnabled, setGWhatsappEnabled] = useState(true);
+  const [gConsentStatus, setGConsentStatus] = useState<GuardianConsentStatus>('OPTED_IN');
+
+  // Create standalone guardian form
+  const [standaloneName, setStandaloneName] = useState('');
+  const [standalonePhone, setStandalonePhone] = useState('');
+  const [standaloneSecondary, setStandaloneSecondary] = useState('');
+  const [standaloneEmail, setStandaloneEmail] = useState('');
+  const [standaloneWhatsapp, setStandaloneWhatsapp] = useState(true);
+  const [standaloneConsent, setStandaloneConsent] = useState<GuardianConsentStatus>('OPTED_IN');
+
+  const loadStudents = useCallback(async () => {
+    setLoadingStudents(true);
+    try {
+      const page = await fetchStudents({
+        query,
+        status: statusFilter,
+        grade: gradeFilter,
+        subject: subjectFilter,
+        page: 0,
+        size: 50,
+      });
+      setStudents(page.items);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof Error ? err.message : 'Unable to load students.',
+      });
+    } finally {
+      setLoadingStudents(false);
+    }
+  }, [query, statusFilter, gradeFilter, subjectFilter]);
+
+  const loadGuardians = useCallback(async () => {
+    try {
+      const page = await fetchGuardians({
+        query: guardianQuery,
+        consentStatus: consentFilter,
+        whatsappEnabled: whatsappFilter,
+        page: 0,
+        size: 50,
+      });
+      setGuardians(page.items);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof Error ? err.message : 'Unable to load guardians.',
+      });
+    }
+  }, [guardianQuery, consentFilter, whatsappFilter]);
+
+  useEffect(() => {
+    void loadStudents();
+  }, [loadStudents]);
+
+  useEffect(() => {
+    void loadGuardians();
+  }, [loadGuardians]);
+
+  const handleCreateStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    try {
+      const guardianAttachments =
+        guardianAttachMode === 'none'
+          ? []
+          : guardianAttachMode === 'existing'
+            ? [
+                {
+                  existingGuardianId,
+                  relationship,
+                  primaryContact: true,
+                  receivesNotifications: true,
+                },
+              ]
+            : [
+                {
+                  newGuardian: {
+                    fullName: gName,
+                    primaryPhone: gPhone,
+                    secondaryPhone: gSecondaryPhone || undefined,
+                    whatsappEnabled: gWhatsappEnabled,
+                    consentStatus: gConsentStatus,
+                    consentSource: 'ADMISSION_FORM',
+                  },
+                  relationship,
+                  primaryContact: true,
+                  receivesNotifications: true,
+                },
+              ];
+
+      const created = await createStudent({
+        fullName,
+        admissionNumber,
+        schoolName: schoolName || undefined,
+        grade,
+        subjects: subjectsText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        joiningDate,
+        dateOfBirth: dateOfBirth || undefined,
+        guardians: guardianAttachments,
+      });
+
+      setShowCreateStudent(false);
+      setFullName('');
+      setAdmissionNumber('');
+      setSchoolName('');
+      setGrade('');
+      setSubjectsText('');
+      setDateOfBirth('');
+      setGName('');
+      setGPhone('');
+      setGSecondaryPhone('');
+      setBanner({
+        tone: 'present',
+        text: `Student "${created.fullName}" (#${created.admissionNumber}) registered.`,
+      });
+      await Promise.all([loadStudents(), loadGuardians()]);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof ApiError ? err.message : 'Failed to register student.',
+      });
+    }
+  };
+
+  const handleCreateStandaloneGuardian = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    try {
+      const created = await createGuardian({
+        fullName: standaloneName,
+        primaryPhone: standalonePhone,
+        secondaryPhone: standaloneSecondary || undefined,
+        email: standaloneEmail || undefined,
+        whatsappEnabled: standaloneWhatsapp,
+        consentStatus: standaloneConsent,
+        consentSource: 'GUARDIAN_DIRECTORY',
+      });
+      setShowCreateGuardian(false);
+      setStandaloneName('');
+      setStandalonePhone('');
+      setStandaloneSecondary('');
+      setStandaloneEmail('');
+      setBanner({ tone: 'present', text: `Guardian "${created.fullName}" created.` });
+      await loadGuardians();
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof ApiError ? err.message : 'Failed to create guardian.',
+      });
+    }
+  };
+
+  const handleQuickConsentToggle = async (g: GuardianDto) => {
+    const next: GuardianConsentStatus = g.consentStatus === 'OPTED_IN' ? 'WITHDRAWN' : 'OPTED_IN';
+    try {
+      await updateGuardian(g.id, {
+        consentStatus: next,
+        consentSource: next === 'WITHDRAWN' ? 'GUARDIAN_OPT_OUT' : 'ADMIN_UPDATE',
+      });
+      await Promise.all([loadGuardians(), loadStudents()]);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof Error ? err.message : 'Unable to update consent.',
+      });
+    }
+  };
+
+  if (selectedStudentId) {
+    return (
+      <StudentProfilePanel
+        studentId={selectedStudentId}
+        onBack={() => setSelectedStudentId(null)}
+        onChanged={() => {
+          void loadStudents();
+          void loadGuardians();
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[var(--tf-navy-900)]">Students & Guardians</h1>
+          <p className="text-sm text-[var(--tf-text-secondary)]">
+            Tenant-isolated student profiles, sibling/guardian links, messaging consent, and lifecycle archival.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setSubView('students')}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+              subView === 'students'
+                ? 'bg-[var(--tf-navy-900)] text-white'
+                : 'border border-[var(--tf-border-input)] bg-white text-[var(--tf-text-primary)]'
+            }`}
+          >
+            Students ({students.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('guardians')}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+              subView === 'guardians'
+                ? 'bg-[var(--tf-navy-900)] text-white'
+                : 'border border-[var(--tf-border-input)] bg-white text-[var(--tf-text-primary)]'
+            }`}
+          >
+            Guardians & Consent ({guardians.length})
+          </button>
+        </div>
+      </div>
+
+      {banner && (
+        <div
+          role="alert"
+          className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${
+            banner.tone === 'present'
+              ? 'border-[#86EFAC] bg-[#DCFCE7] text-[#166534]'
+              : 'border-[#FCA5A5] bg-[#FEE2E2] text-[#991B1B]'
+          }`}
+        >
+          {banner.tone === 'present' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          )}
+          <span>{banner.text}</span>
+        </div>
+      )}
+
+      {subView === 'students' && (
+        <div className="space-y-4">
+          {/* Search & Filters */}
+          <div className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="h-4 w-4 text-[var(--tf-text-muted)] absolute left-3 top-2.5" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search name, admission #, or school…"
+                  aria-label="Search students"
+                  className="w-full rounded-lg border border-[var(--tf-border-input)] pl-9 pr-3 py-2 text-sm"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as StudentStatus | '')}
+                aria-label="Filter by student status"
+                className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+              >
+                <option value="">All Statuses</option>
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="INACTIVE">INACTIVE</option>
+                <option value="ARCHIVED">ARCHIVED</option>
+              </select>
+              <input
+                type="text"
+                value={gradeFilter}
+                onChange={(e) => setGradeFilter(e.target.value)}
+                placeholder="Grade (e.g. Grade 10)"
+                aria-label="Filter by grade"
+                className="w-36 rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                placeholder="Subject"
+                aria-label="Filter by subject"
+                className="w-32 rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowCreateStudent((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--tf-mode-primary-hover)]"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Register Student
+            </button>
+          </div>
+
+          {/* Create Student Form */}
+          {showCreateStudent && (
+            <form onSubmit={handleCreateStudent} className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-6 space-y-5">
+              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Register New Student</h2>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="s-name" className="block text-xs font-semibold">Student Name *</label>
+                  <input id="s-name" type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="s-adm" className="block text-xs font-semibold">Admission Number *</label>
+                  <input id="s-adm" type="text" required value={admissionNumber} onChange={(e) => setAdmissionNumber(e.target.value)} placeholder="ADM-2026-001" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="s-grade" className="block text-xs font-semibold">Grade / Class *</label>
+                  <input id="s-grade" type="text" required value={grade} onChange={(e) => setGrade(e.target.value)} placeholder="Grade 10" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="s-school" className="block text-xs font-semibold">School</label>
+                  <input id="s-school" type="text" value={schoolName} onChange={(e) => setSchoolName(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="s-subjects" className="block text-xs font-semibold">Subjects (comma-separated)</label>
+                  <input id="s-subjects" type="text" value={subjectsText} onChange={(e) => setSubjectsText(e.target.value)} placeholder="Mathematics, Physics" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="s-join" className="block text-xs font-semibold">Joining Date *</label>
+                    <input id="s-join" type="date" required value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="s-dob" className="block text-xs font-semibold">DOB (optional)</label>
+                    <input id="s-dob" type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[var(--tf-border-subtle)] pt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-[var(--tf-navy-800)]">Primary Guardian</span>
+                  <div className="flex gap-2 text-xs">
+                    {(['new', 'existing', 'none'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setGuardianAttachMode(m)}
+                        className={`rounded-md px-2.5 py-1 font-semibold ${
+                          guardianAttachMode === m
+                            ? 'bg-[var(--tf-blue-100)] text-[var(--tf-navy-900)]'
+                            : 'bg-[var(--tf-bg-subtle)] text-[var(--tf-text-secondary)]'
+                        }`}
+                      >
+                        {m === 'new' ? 'New Guardian' : m === 'existing' ? 'Existing (Sibling)' : 'Skip for Now'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {guardianAttachMode === 'existing' && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <select
+                      value={existingGuardianId}
+                      onChange={(e) => setExistingGuardianId(e.target.value)}
+                      required
+                      aria-label="Select existing guardian"
+                      className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Choose existing guardian…</option>
+                      {guardians.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.fullName} ({g.primaryPhone})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={relationship}
+                      onChange={(e) => setRelationship(e.target.value as GuardianRelationship)}
+                      aria-label="Guardian relationship"
+                      className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+                    >
+                      {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </div>
+                )}
+
+                {guardianAttachMode === 'new' && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="s-g-name" className="block text-xs font-semibold">Guardian Name *</label>
+                      <input id="s-g-name" type="text" required value={gName} onChange={(e) => setGName(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                    </div>
+                    <div>
+                      <label htmlFor="s-g-phone" className="block text-xs font-semibold">Primary Phone *</label>
+                      <input id="s-g-phone" type="tel" required value={gPhone} onChange={(e) => setGPhone(e.target.value)} placeholder="+91 9876543210" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                    </div>
+                    <div>
+                      <label htmlFor="s-g-rel" className="block text-xs font-semibold">Relationship</label>
+                      <select id="s-g-rel" value={relationship} onChange={(e) => setRelationship(e.target.value as GuardianRelationship)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                        {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="s-g-sec" className="block text-xs font-semibold">Secondary Phone</label>
+                      <input id="s-g-sec" type="tel" value={gSecondaryPhone} onChange={(e) => setGSecondaryPhone(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                    </div>
+                    <div>
+                      <label htmlFor="s-g-consent" className="block text-xs font-semibold">WhatsApp Consent</label>
+                      <select id="s-g-consent" value={gConsentStatus} onChange={(e) => setGConsentStatus(e.target.value as GuardianConsentStatus)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                        <option value="OPTED_IN">OPTED_IN</option>
+                        <option value="NOT_ASKED">NOT_ASKED</option>
+                        <option value="WITHDRAWN">WITHDRAWN</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end pb-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold">
+                        <input type="checkbox" checked={gWhatsappEnabled} onChange={(e) => setGWhatsappEnabled(e.target.checked)} />
+                        WhatsApp Enabled
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowCreateStudent(false)} className="rounded-lg border border-[var(--tf-border-input)] px-4 py-2 text-xs font-semibold">
+                  Cancel
+                </button>
+                <button type="submit" className="rounded-lg bg-[var(--tf-blue-600)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--tf-blue-700)]">
+                  Save Student
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Student Table */}
+          <div className="rounded-xl border border-[var(--tf-border-subtle)] bg-white overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[var(--tf-bg-subtle)] text-xs text-[var(--tf-text-secondary)]">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Student</th>
+                  <th className="px-4 py-3 font-semibold">Grade & Subjects</th>
+                  <th className="px-4 py-3 font-semibold">Guardians</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold text-right">Profile</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--tf-border-subtle)]">
+                {students.map((s) => (
+                  <tr key={s.id} className="hover:bg-[var(--tf-blue-50)]/40">
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-[var(--tf-text-primary)]">{s.fullName}</div>
+                      <div className="font-mono text-xs text-[var(--tf-text-secondary)]">
+                        #{s.admissionNumber} {s.schoolName ? `• ${s.schoolName}` : ''}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="font-semibold text-[var(--tf-navy-800)]">{s.grade}</div>
+                      <div className="text-[var(--tf-text-secondary)]">{s.subjects.join(', ') || '—'}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {s.guardians.length === 0 ? (
+                        <span className="text-[var(--tf-text-muted)]">No guardian linked</span>
+                      ) : (
+                        <div className="space-y-1">
+                          {s.guardians.map((g) => (
+                            <div key={g.guardianId} className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-[var(--tf-text-primary)]">{g.fullName}</span>
+                              <span className="font-mono text-[var(--tf-text-secondary)]">{g.primaryPhone}</span>
+                              <StatusBadge tone={consentTone(g.consentStatus)}>{g.consentStatus}</StatusBadge>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge tone={studentTone(s.status)}>{s.status}</StatusBadge>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentId(s.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--tf-text-primary)] hover:bg-[var(--tf-bg-subtle)]"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!loadingStudents && students.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-sm text-[var(--tf-text-muted)]">
+                      No students match the current filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {subView === 'guardians' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <input
+                type="text"
+                value={guardianQuery}
+                onChange={(e) => setGuardianQuery(e.target.value)}
+                placeholder="Search guardian name or phone…"
+                aria-label="Search guardians"
+                className="flex-1 min-w-[200px] rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm"
+              />
+              <select
+                value={consentFilter}
+                onChange={(e) => setConsentFilter(e.target.value as GuardianConsentStatus | '')}
+                aria-label="Filter by consent"
+                className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+              >
+                <option value="">All Consent States</option>
+                <option value="OPTED_IN">OPTED_IN</option>
+                <option value="NOT_ASKED">NOT_ASKED</option>
+                <option value="WITHDRAWN">WITHDRAWN</option>
+              </select>
+              <select
+                value={whatsappFilter}
+                onChange={(e) => setWhatsappFilter(e.target.value as '' | 'true' | 'false')}
+                aria-label="Filter by WhatsApp"
+                className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+              >
+                <option value="">All WhatsApp Modes</option>
+                <option value="true">WhatsApp Enabled</option>
+                <option value="false">No WhatsApp</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreateGuardian((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white"
+            >
+              <Users className="h-4 w-4" aria-hidden="true" />
+              Add Guardian
+            </button>
+          </div>
+
+          {showCreateGuardian && (
+            <form onSubmit={handleCreateStandaloneGuardian} className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-5 grid gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="sg-name" className="block text-xs font-semibold">Full Name *</label>
+                <input id="sg-name" type="text" required value={standaloneName} onChange={(e) => setStandaloneName(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="sg-phone" className="block text-xs font-semibold">Primary Phone *</label>
+                <input id="sg-phone" type="tel" required value={standalonePhone} onChange={(e) => setStandalonePhone(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="sg-sec" className="block text-xs font-semibold">Secondary Phone</label>
+                <input id="sg-sec" type="tel" value={standaloneSecondary} onChange={(e) => setStandaloneSecondary(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="sg-email" className="block text-xs font-semibold">Email</label>
+                <input id="sg-email" type="email" value={standaloneEmail} onChange={(e) => setStandaloneEmail(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="sg-consent" className="block text-xs font-semibold">Consent Status</label>
+                <select id="sg-consent" value={standaloneConsent} onChange={(e) => setStandaloneConsent(e.target.value as GuardianConsentStatus)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                  <option value="OPTED_IN">OPTED_IN</option>
+                  <option value="NOT_ASKED">NOT_ASKED</option>
+                  <option value="WITHDRAWN">WITHDRAWN</option>
+                </select>
+              </div>
+              <div className="flex items-end justify-between gap-2 pb-1">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                  <input type="checkbox" checked={standaloneWhatsapp} onChange={(e) => setStandaloneWhatsapp(e.target.checked)} />
+                  WhatsApp
+                </label>
+                <button type="submit" className="rounded-lg bg-[var(--tf-blue-600)] px-4 py-2 text-xs font-semibold text-white">Save Guardian</button>
+              </div>
+            </form>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {guardians.map((g) => (
+              <div key={g.id} className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[var(--tf-text-primary)]">{g.fullName}</div>
+                    <div className="font-mono text-xs text-[var(--tf-text-secondary)]">
+                      {g.primaryPhone} {g.secondaryPhone ? `• Alt ${g.secondaryPhone}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <StatusBadge tone={g.whatsappEnabled ? 'leave' : 'neutral'}>
+                      {g.whatsappEnabled ? 'WhatsApp' : 'No WhatsApp'}
+                    </StatusBadge>
+                    <StatusBadge tone={consentTone(g.consentStatus)}>{g.consentStatus}</StatusBadge>
+                  </div>
+                </div>
+                <div className="text-xs text-[var(--tf-text-secondary)]">
+                  Linked Students ({g.students.length}):{' '}
+                  {g.students.length > 0
+                    ? g.students.map((s) => `${s.fullName} (#${s.admissionNumber})`).join(', ')
+                    : 'None'}
+                </div>
+                <div className="pt-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void handleQuickConsentToggle(g)}
+                    className="rounded-md border border-[var(--tf-border-input)] px-2.5 py-1 text-xs font-semibold text-[var(--tf-text-primary)]"
+                  >
+                    {g.consentStatus === 'OPTED_IN' ? 'Withdraw Consent' : 'Mark Opted In'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
