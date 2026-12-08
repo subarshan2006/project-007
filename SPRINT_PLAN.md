@@ -67,7 +67,7 @@
 | :---: | :--- | :---: | :--- | :---: | :---: |
 | **0** | Architecture & project foundation | 1 week | Build-ready baseline | `[x] Complete` | [SPRINT_0_AUDIT.md](./docs/audits/SPRINT_0_AUDIT.md) |
 | **1** | Authentication & tenant management | 2 weeks | Independent centre workspaces | `[x] Complete` | [SPRINT_1_AUDIT.md](./docs/audits/SPRINT_1_AUDIT.md) |
-| **2** | Student & guardian management | 2 weeks | Student records | `[ ] Not Started` | `Pending` |
+| **2** | Student & guardian management | 2 weeks | Student records | `[x] Complete` | [SPRINT_2_AUDIT.md](./docs/audits/SPRINT_2_AUDIT.md) |
 | **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[ ] Not Started` | `Pending` |
 | **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[ ] Not Started` | `Pending` |
 | **5** | Attendance management | 2 weeks | Reliable attendance | `[ ] Not Started` | `Pending` |
@@ -143,16 +143,16 @@
 **Duration:** 2 weeks | **Focus:** Create student profiles and flexible parent/guardian relationships.
 
 #### Implementation Tasks
-- [ ] Student create, view, update, search, filter, deactivate, archive, and rejoin workflows.
-- [ ] Student fields: name, admission number (`unique(tenant_id, admission_number)`), school, grade, subjects, joining date, status, optional DOB.
-- [ ] Guardian records: name, relationship, primary/secondary phone, WhatsApp preference, consent status (with timestamp & source).
-- [ ] Support many-to-many relationships: one guardian for multiple students (siblings) and multiple guardians for one student.
-- [ ] Consolidated student profile view with batch, attendance, fee, academic, and communication history tabs.
+- [x] Student create, view, update, search, filter, deactivate, archive, and rejoin workflows.
+- [x] Student fields: name, admission number (`unique(tenant_id, admission_number)`), school, grade, subjects, joining date, status, optional DOB.
+- [x] Guardian records: name, relationship, primary/secondary phone, WhatsApp preference, consent status (with timestamp & source).
+- [x] Support many-to-many relationships: one guardian for multiple students (siblings) and multiple guardians for one student.
+- [x] Consolidated student profile view with batch, attendance, fee, academic, and communication history tabs.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Same-name students; duplicate admission number within a centre (allowed across different centres).
-- [ ] One parent with siblings; two guardians; invalid phone format; phone number changes.
-- [ ] No WhatsApp; consent withdrawn; student leaves; student rejoins; duplicate registration; historical invoices or attendance preserved on archive.
+- [x] Same-name students; duplicate admission number within a centre (allowed across different centres).
+- [x] One parent with siblings; two guardians; invalid phone format; phone number changes.
+- [x] No WhatsApp; consent withdrawn; student leaves; student rejoins; duplicate registration; historical invoices or attendance preserved on archive.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Student & guardian CRUD works; relationships are tenant-safe; duplicate rules work; profiles show history; archived students retain financial and attendance history.
