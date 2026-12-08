@@ -61,5 +61,7 @@
 - **Decision:** **COMPLETE** — All Sprint 5 tasks, edge cases, and Definition of Done checks verified.
 
 - **Checkpoint:**
+  - **Implementation Commit Hash:** `1d09060`
+  - **Commit Message:** `feat(sprint-5): implement attendance marking, finalization outbox, audited corrections, history, and UI`
   - **Branch:** `feat/sprint-5-attendance-management` -> `develop` -> `main`
   - **Documentation Location:** `docs/audits/SPRINT_5_AUDIT.md`
