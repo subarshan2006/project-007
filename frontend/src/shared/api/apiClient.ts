@@ -1,5 +1,10 @@
 import { appEnv } from '../config/env';
 
+export interface FieldViolation {
+  field: string;
+  message: string;
+}
+
 export interface ProblemDetailPayload {
   type?: string;
   title?: string;
@@ -9,20 +14,32 @@ export interface ProblemDetailPayload {
   errorCode?: string;
   correlationId?: string;
   timestamp?: string;
-  fieldErrors?: Array<{ field: string; message: string }>;
+  retryAfterSeconds?: number;
+  fieldErrors?: FieldViolation[];
 }
 
 export class ApiError extends Error {
   readonly status: number;
   readonly errorCode: string;
   readonly correlationId?: string;
+  readonly fieldErrors: FieldViolation[];
+  readonly retryAfterSeconds?: number;
 
-  constructor(message: string, status: number, errorCode = 'API_ERROR', correlationId?: string) {
+  constructor(
+    message: string,
+    status: number,
+    errorCode = 'API_ERROR',
+    correlationId?: string,
+    fieldErrors: FieldViolation[] = [],
+    retryAfterSeconds?: number
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.errorCode = errorCode;
     this.correlationId = correlationId;
+    this.fieldErrors = fieldErrors;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -33,6 +50,18 @@ export interface SystemHealth {
   utcTimestamp: string;
 }
 
+interface AuthTransportHooks {
+  getAccessToken: () => string | null;
+  tryRefreshSession: () => Promise<string | null>;
+  onUnauthorized: () => void;
+}
+
+let transportHooks: AuthTransportHooks | null = null;
+
+export function configureAuthTransport(hooks: AuthTransportHooks | null): void {
+  transportHooks = hooks;
+}
+
 function generateRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -40,7 +69,12 @@ function generateRequestId(): string {
   return `req-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export interface ApiRequestOptions extends RequestInit {
+  skipAuth?: boolean;
+  _retried?: boolean;
+}
+
+export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promise<T> {
   const url = `${appEnv.apiBaseUrl}${path}`;
   const headers = new Headers(init?.headers);
   if (!headers.has('X-Request-Id')) {
@@ -49,8 +83,33 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  if (!init?.skipAuth && !headers.has('Authorization') && transportHooks) {
+    const token = transportHooks.getAccessToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
 
   const response = await fetch(url, { ...init, headers });
+
+  if (
+    response.status === 401 &&
+    !init?.skipAuth &&
+    !init?._retried &&
+    transportHooks
+  ) {
+    const nextToken = await transportHooks.tryRefreshSession();
+    if (nextToken) {
+      const retryHeaders = new Headers(init?.headers);
+      retryHeaders.set('X-Request-Id', generateRequestId());
+      if (init?.body && !retryHeaders.has('Content-Type')) {
+        retryHeaders.set('Content-Type', 'application/json');
+      }
+      retryHeaders.set('Authorization', `Bearer ${nextToken}`);
+      return apiFetch<T>(path, { ...init, headers: retryHeaders, _retried: true });
+    }
+    transportHooks.onUnauthorized();
+  }
 
   if (!response.ok) {
     let payload: ProblemDetailPayload | undefined;
@@ -63,13 +122,23 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       payload?.detail ?? `Request failed with status ${response.status}`,
       response.status,
       payload?.errorCode ?? 'API_ERROR',
-      payload?.correlationId ?? response.headers.get('X-Request-Id') ?? undefined
+      payload?.correlationId ?? response.headers.get('X-Request-Id') ?? undefined,
+      payload?.fieldErrors ?? [],
+      payload?.retryAfterSeconds
     );
   }
 
-  return (await response.json()) as T;
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
 }
 
 export function fetchSystemHealth(): Promise<SystemHealth> {
-  return apiFetch<SystemHealth>('/api/v1/system/health');
+  return apiFetch<SystemHealth>('/api/v1/system/health', { skipAuth: true });
 }

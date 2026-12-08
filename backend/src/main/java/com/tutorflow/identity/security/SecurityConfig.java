@@ -9,6 +9,8 @@ import com.tutorflow.common.error.GlobalExceptionHandler;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -19,13 +21,14 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
- * Fail-closed Spring Security baseline for Sprint 0.
- * Only health checks and OpenAPI documentation are public; all business endpoints require authentication.
+ * Fail-closed Spring Security configuration with stateless JWT authentication backed by
+ * server-side session validation and strict tenant resolution.
  */
 @Configuration
 @EnableWebSecurity
@@ -34,29 +37,57 @@ public class SecurityConfig {
 
     private final ObjectMapper objectMapper;
     private final TutorFlowProperties properties;
+    private final Environment environment;
 
-    public SecurityConfig(ObjectMapper objectMapper, TutorFlowProperties properties) {
+    public SecurityConfig(
+            ObjectMapper objectMapper,
+            TutorFlowProperties properties,
+            Environment environment
+    ) {
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.environment = environment;
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            JwtService jwtService,
+            UserAuthorityResolver authorityResolver
+    ) throws Exception {
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(
+                jwtService,
+                authorityResolver,
+                objectMapper
+        );
+        boolean devProfileActive = environment.acceptsProfiles(Profiles.of("dev"));
+
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/actuator/health",
-                                "/actuator/health/**",
-                                "/api/v1/system/health",
-                                "/swagger-ui.html",
-                                "/swagger-ui/**",
-                                "/v3/api-docs/**"
-                        ).permitAll()
-                        .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(
+                            "/actuator/health",
+                            "/actuator/health/**",
+                            "/api/v1/system/health",
+                            "/swagger-ui.html",
+                            "/swagger-ui/**",
+                            "/v3/api-docs/**",
+                            "/api/v1/auth/register-centre",
+                            "/api/v1/auth/activate",
+                            "/api/v1/auth/activate/resend",
+                            "/api/v1/auth/login",
+                            "/api/v1/auth/refresh",
+                            "/api/v1/auth/password-reset/request",
+                            "/api/v1/auth/password-reset/confirm"
+                    ).permitAll();
+                    if (devProfileActive) {
+                        auth.requestMatchers("/api/v1/dev/auth-inbox").permitAll();
+                    }
+                    auth.anyRequest().authenticated();
+                })
+                .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) ->
                                 writeProblem(response, ErrorCode.UNAUTHORIZED,
@@ -84,7 +115,7 @@ public class SecurityConfig {
                 : List.of("http://localhost:5173");
         configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Request-Id", "Idempotency-Key"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Request-Id", "Idempotency-Key", "X-Tenant-Id"));
         configuration.setExposedHeaders(List.of("X-Request-Id"));
         configuration.setAllowCredentials(true);
 

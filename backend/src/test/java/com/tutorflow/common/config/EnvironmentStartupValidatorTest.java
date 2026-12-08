@@ -96,6 +96,28 @@ class EnvironmentStartupValidatorTest {
     }
 
     @Test
+    void rejectsExposeDevTokensInProd() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("spring.datasource.url", "jdbc:postgresql://db:5432/tutorflow")
+                .withProperty("spring.datasource.username", "tutorflow");
+        env.setActiveProfiles("prod");
+
+        EnvironmentStartupValidator validator = new EnvironmentStartupValidator(
+                env,
+                new TutorFlowProperties(
+                        new TutorFlowProperties.Security(VALID_SECRET, 30),
+                        new TutorFlowProperties.Cors(List.of("https://app.tutorflow.app")),
+                        new TutorFlowProperties.Startup(true)
+                ),
+                new AuthProperties(7, 24, 30, true, null)
+        );
+
+        assertThatThrownBy(validator::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("expose-dev-tokens");
+    }
+
+    @Test
     void acceptsValidDevConfiguration() {
         MockEnvironment env = new MockEnvironment()
                 .withProperty("spring.datasource.url", "jdbc:postgresql://localhost:5432/tutorflow_dev")

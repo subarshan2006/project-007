@@ -9,13 +9,7 @@ import com.tutorflow.identity.repository.RoleRepository;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -27,36 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Verifies Sprint 0 foundation acceptance criteria against real PostgreSQL + Flyway:
  * migrations, seeded RBAC roles/permissions, health & OpenAPI docs, and fail-closed security.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-class FoundationIntegrationTest {
-
-    private static PostgreSQLContainer<?> postgresContainer;
-
-    @DynamicPropertySource
-    static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
-        String externalTestDbUrl = System.getenv("TUTORFLOW_TEST_DB_URL");
-        if (externalTestDbUrl != null && !externalTestDbUrl.isBlank()) {
-            registry.add("spring.datasource.url", () -> externalTestDbUrl);
-            registry.add("spring.datasource.username",
-                    () -> System.getenv().getOrDefault("TUTORFLOW_TEST_DB_USER", "tutorflow_test"));
-            registry.add("spring.datasource.password",
-                    () -> System.getenv().getOrDefault("TUTORFLOW_TEST_DB_PASSWORD", "tutorflow_test_only"));
-            return;
-        }
-
-        if (postgresContainer == null) {
-            postgresContainer = new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("tutorflow_test")
-                    .withUsername("tutorflow_test")
-                    .withPassword("tutorflow_test_only");
-            postgresContainer.start();
-        }
-        registry.add("spring.datasource.url", postgresContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", postgresContainer::getUsername);
-        registry.add("spring.datasource.password", postgresContainer::getPassword);
-    }
+class FoundationIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -103,7 +68,11 @@ class FoundationIntegrationTest {
 
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.info.title").value("TutorFlow API"));
+                .andExpect(jsonPath("$.info.title").value("TutorFlow API"))
+                .andExpect(jsonPath("$.paths['/api/v1/auth/register-centre']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/auth/login']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/centre']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/centre/audit-logs']").exists());
     }
 
     @Test
