@@ -66,7 +66,7 @@
 | Sprint | Focus | Est. Duration | Milestone | Status | Audit Report |
 | :---: | :--- | :---: | :--- | :---: | :---: |
 | **0** | Architecture & project foundation | 1 week | Build-ready baseline | `[x] Complete` | [SPRINT_0_AUDIT.md](./docs/audits/SPRINT_0_AUDIT.md) |
-| **1** | Authentication & tenant management | 2 weeks | Independent centre workspaces | `[ ] Not Started` | `Pending` |
+| **1** | Authentication & tenant management | 2 weeks | Independent centre workspaces | `[x] Complete` | [SPRINT_1_AUDIT.md](./docs/audits/SPRINT_1_AUDIT.md) |
 | **2** | Student & guardian management | 2 weeks | Student records | `[ ] Not Started` | `Pending` |
 | **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[ ] Not Started` | `Pending` |
 | **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[ ] Not Started` | `Pending` |
@@ -122,16 +122,16 @@
 **Duration:** 2 weeks | **Focus:** Allow a centre owner to register a tuition centre and securely access its isolated workspace.
 
 #### Implementation Tasks
-- [ ] Centre registration with name, owner, email, phone, address, and password (plus centre timezone).
-- [ ] Secure password hashing, login, logout, token/session expiry, password reset, account activation.
-- [ ] Generate unique `tenant_id` and create the first owner/admin membership.
-- [ ] Implement tenant resolution from authenticated identity and tenant-scoped data access across services/repositories.
-- [ ] Add account status, centre status, login audit events, and basic rate limiting.
+- [x] Centre registration with name, owner, email, phone, address, and password (plus centre timezone).
+- [x] Secure password hashing, login, logout, token/session expiry, password reset, account activation.
+- [x] Generate unique `tenant_id` and create the first owner/admin membership.
+- [x] Implement tenant resolution from authenticated identity and tenant-scoped data access across services/repositories.
+- [x] Add account status, centre status, login audit events, and basic rate limiting.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Duplicate email; accidental duplicate centre registration.
-- [ ] Expired token; disabled user; suspended tenant; password reset account enumeration.
-- [ ] Concurrent sessions; owner loses access; user guesses another `tenant_id`; direct API cross-tenant request.
+- [x] Duplicate email; accidental duplicate centre registration.
+- [x] Expired token; disabled user; suspended tenant; password reset account enumeration.
+- [x] Concurrent sessions; owner loses access; user guesses another `tenant_id`; direct API cross-tenant request.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Multiple centres can register; each gets a unique tenant; owner can log in; tenant scoping enforced in backend; cross-tenant tests pass; unauthorized requests rejected.
