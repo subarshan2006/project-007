@@ -35,6 +35,7 @@ import com.tutorflow.student.repository.StudentRepository;
 import com.tutorflow.tenant.service.TenantProfileDto;
 import com.tutorflow.tenant.service.TenantService;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -59,6 +60,7 @@ public class StudentService {
     private final TenantService tenantService;
     private final AuditRecorder auditRecorder;
     private final IdempotencyService idempotencyService;
+    private final ObjectProvider<StudentBatchTabPort> batchTabPortProvider;
     private final Clock clock;
 
     public StudentService(
@@ -69,6 +71,7 @@ public class StudentService {
             TenantService tenantService,
             AuditRecorder auditRecorder,
             IdempotencyService idempotencyService,
+            ObjectProvider<StudentBatchTabPort> batchTabPortProvider,
             Clock clock
     ) {
         this.studentRepository = studentRepository;
@@ -78,6 +81,7 @@ public class StudentService {
         this.tenantService = tenantService;
         this.auditRecorder = auditRecorder;
         this.idempotencyService = idempotencyService;
+        this.batchTabPortProvider = batchTabPortProvider;
         this.clock = clock;
     }
 
@@ -232,6 +236,22 @@ public class StudentService {
         List<StudentDtos.LinkedGuardianSummary> guardians =
                 loadLinkedGuardiansMap(tenantId, List.of(studentId)).getOrDefault(studentId, List.of());
         return StudentDtos.StudentDto.from(student, guardians);
+    }
+
+    @Transactional(readOnly = true)
+    public StudentDtos.StudentBrief requireStudentBrief(UUID studentId) {
+        UUID tenantId = TenantContextHolder.requireTenantId();
+        return StudentDtos.StudentBrief.from(requireStudent(studentId, tenantId));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, StudentDtos.StudentBrief> findStudentBriefs(Collection<UUID> studentIds) {
+        if (studentIds == null || studentIds.isEmpty()) {
+            return Map.of();
+        }
+        UUID tenantId = TenantContextHolder.requireTenantId();
+        return studentRepository.findByTenantIdAndIdIn(tenantId, studentIds).stream()
+                .collect(Collectors.toMap(Student::getId, StudentDtos.StudentBrief::from));
     }
 
     @Transactional
@@ -432,11 +452,16 @@ public class StudentService {
 
         TenantProfileDto centre = tenantService.getCurrentCentre();
 
+        StudentBatchTabPort batchTabPort = batchTabPortProvider != null ? batchTabPortProvider.getIfAvailable() : null;
+        List<StudentDtos.MapItem> batchItems = batchTabPort != null
+                ? batchTabPort.findBatchSummariesForStudent(tenantId, studentId)
+                : List.of();
+
         return new StudentDtos.StudentProfileResponse(
                 studentDto,
                 guardians,
                 lifecycleHistory,
-                new StudentDtos.BatchTabSection("Sprint 3", List.of()),
+                new StudentDtos.BatchTabSection("Sprint 3", batchItems),
                 new StudentDtos.AttendanceTabSection("Sprint 5", 0, 0, 0, 0, 0, List.of()),
                 new StudentDtos.FeeTabSection(
                         "Sprint 7",

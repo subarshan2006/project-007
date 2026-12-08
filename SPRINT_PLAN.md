@@ -68,7 +68,7 @@
 | **0** | Architecture & project foundation | 1 week | Build-ready baseline | `[x] Complete` | [SPRINT_0_AUDIT.md](./docs/audits/SPRINT_0_AUDIT.md) |
 | **1** | Authentication & tenant management | 2 weeks | Independent centre workspaces | `[x] Complete` | [SPRINT_1_AUDIT.md](./docs/audits/SPRINT_1_AUDIT.md) |
 | **2** | Student & guardian management | 2 weeks | Student records | `[x] Complete` | [SPRINT_2_AUDIT.md](./docs/audits/SPRINT_2_AUDIT.md) |
-| **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[ ] Not Started` | `Pending` |
+| **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[x] Complete` | [SPRINT_3_AUDIT.md](./docs/audits/SPRINT_3_AUDIT.md) |
 | **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[ ] Not Started` | `Pending` |
 | **5** | Attendance management | 2 weeks | Reliable attendance | `[ ] Not Started` | `Pending` |
 | **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[ ] Not Started` | `Pending` |
@@ -164,17 +164,17 @@
 **Duration:** 2 weeks | **Focus:** Define class groups and generate the scheduled sessions that attendance and reports depend on.
 
 #### Implementation Tasks
-- [ ] Create, edit, activate, deactivate batches; configure subjects, grade, capacity, and assigned tutor.
-- [ ] Enroll students; support multiple batches per student and batch transfers with effective dates.
-- [ ] Create recurring weekly schedules with start/end times and centre timezone.
-- [ ] Generate individual `class_sessions` deterministically from recurring schedules.
-- [ ] Manage holidays, one-off classes, cancellations, rescheduling, and optional room details.
-- [ ] Keep generated historical sessions stable when a recurring timetable changes.
+- [x] Create, edit, activate, deactivate batches; configure subjects, grade, capacity, and assigned tutor.
+- [x] Enroll students; support multiple batches per student and batch transfers with effective dates.
+- [x] Create recurring weekly schedules with start/end times and centre timezone.
+- [x] Generate individual `class_sessions` deterministically from recurring schedules.
+- [x] Manage holidays, one-off classes, cancellations, rescheduling, and optional room details.
+- [x] Keep generated historical sessions stable when a recurring timetable changes.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Empty batch; no tutor assigned; tutor schedule overlap; student enrolled in multiple simultaneous sessions.
-- [ ] Schedule edited after sessions generated; holiday conflict; cancelled class with existing attendance; reschedule collision.
-- [ ] Mid-month joining; transfer effective date; timezone boundary around midnight.
+- [x] Empty batch; no tutor assigned; tutor schedule overlap; student enrolled in multiple simultaneous sessions.
+- [x] Schedule edited after sessions generated; holiday conflict; cancelled class with existing attendance; reschedule collision.
+- [x] Mid-month joining; transfer effective date; timezone boundary around midnight.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Batch management, student/tutor assignments, weekly timetable, holidays/cancellations work; session generation is deterministic; historical sessions preserved.
