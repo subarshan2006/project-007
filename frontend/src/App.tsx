@@ -1,17 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarClock } from 'lucide-react';
-import { ADMIN_NAV, AppShell, type NavSectionId } from './app/AppShell';
+import { ADMIN_NAV, AppShell, TUTOR_NAV, type NavSectionId } from './app/AppShell';
 import { AuthPortal } from './features/auth/AuthPortal';
 import { BatchesWorkspaceView } from './features/batches/BatchesWorkspaceView';
-import { CentreOverviewView } from './features/centre/CentreOverviewView';
 import { CentreSettingsView } from './features/centre/CentreSettingsView';
+import { TutorManagementView } from './features/centre/TutorManagementView';
+import { AdminDashboardView } from './features/dashboard/AdminDashboardView';
+import { TutorDashboardView } from './features/dashboard/TutorDashboardView';
 import { StudentsWorkspaceView } from './features/students/StudentsWorkspaceView';
 import { AuthProvider, useAuth } from './shared/auth/AuthContext';
-import { ModeProvider } from './shared/theme/ModeContext';
+import { ModeProvider, useWorkspaceMode } from './shared/theme/ModeContext';
 
 function WorkspaceContent() {
   const { user, centre, initializing } = useAuth();
+  const { mode } = useWorkspaceMode();
   const [activeSection, setActiveSection] = useState<NavSectionId>('overview');
+
+  useEffect(() => {
+    const allowedNav = mode === 'admin' ? ADMIN_NAV : TUTOR_NAV;
+    if (!allowedNav.some((item) => item.id === activeSection)) {
+      setActiveSection('overview');
+    }
+  }, [mode, activeSection]);
 
   if (initializing) {
     return (
@@ -27,22 +37,29 @@ function WorkspaceContent() {
     return <AuthPortal />;
   }
 
-  const upcomingItem = ADMIN_NAV.find((item) => item.id === activeSection);
+  const upcomingItem = (mode === 'admin' ? ADMIN_NAV : TUTOR_NAV).find(
+    (item) => item.id === activeSection
+  );
 
   return (
     <AppShell activeSection={activeSection} onSelectSection={setActiveSection}>
-      {activeSection === 'overview' && (
-        <CentreOverviewView onOpenSettings={() => setActiveSection('settings')} />
-      )}
+      {activeSection === 'overview' &&
+        (mode === 'admin' ? (
+          <AdminDashboardView onNavigate={setActiveSection} />
+        ) : (
+          <TutorDashboardView onNavigate={setActiveSection} />
+        ))}
+      {activeSection === 'tutors' && mode === 'admin' && <TutorManagementView />}
       {activeSection === 'students' && <StudentsWorkspaceView />}
       {activeSection === 'batches' && <BatchesWorkspaceView />}
-      {activeSection === 'settings' && <CentreSettingsView />}
+      {activeSection === 'settings' && mode === 'admin' && <CentreSettingsView />}
       {activeSection !== 'overview' &&
+        activeSection !== 'tutors' &&
         activeSection !== 'students' &&
         activeSection !== 'batches' &&
         activeSection !== 'settings' && (
         <section className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-8 text-center">
-          <CalendarClock className="mx-auto h-8 w-8 text-[var(--tf-blue-600)]" aria-hidden="true" />
+          <CalendarClock className="mx-auto h-8 w-8 text-[var(--tf-mode-primary)]" aria-hidden="true" />
           <h1 className="mt-3 text-xl font-bold text-[var(--tf-navy-900)]">
             {upcomingItem?.label ?? 'Module'} — Scheduled for {upcomingItem?.sprint}
           </h1>

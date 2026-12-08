@@ -19,6 +19,10 @@ interface AuthContextValue {
   initializing: boolean;
   setAuthenticatedSession: (session: AuthSession) => void;
   updateCentreState: (centre: CentreProfile) => void;
+  refreshUser: () => Promise<void>;
+  hasPermission: (permissionCode: string) => boolean;
+  hasAnyPermission: (...permissionCodes: string[]) => boolean;
+  hasRole: (roleCode: string) => boolean;
   signOut: () => Promise<void>;
   signOutAll: () => Promise<void>;
 }
@@ -152,6 +156,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applySession]
   );
 
+  const refreshUser = useCallback(async () => {
+    if (!sessionRef.current) {
+      return;
+    }
+    const me = await fetchCurrentMe();
+    if (sessionRef.current) {
+      applySession({
+        ...sessionRef.current,
+        user: me.user,
+        centre: me.centre,
+        sessionId: me.sessionId,
+      });
+    }
+  }, [applySession]);
+
+  const hasPermission = useCallback(
+    (permissionCode: string) => {
+      const user = session?.user;
+      if (!user) return false;
+      return user.permissions.includes(permissionCode);
+    },
+    [session]
+  );
+
+  const hasAnyPermission = useCallback(
+    (...permissionCodes: string[]) => {
+      const user = session?.user;
+      if (!user) return false;
+      return permissionCodes.some((code) => user.permissions.includes(code));
+    },
+    [session]
+  );
+
+  const hasRole = useCallback(
+    (roleCode: string) => {
+      const user = session?.user;
+      if (!user) return false;
+      return user.roles.includes(roleCode);
+    },
+    [session]
+  );
+
   const signOut = useCallback(async () => {
     try {
       if (sessionRef.current) {
@@ -183,6 +229,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         initializing,
         setAuthenticatedSession,
         updateCentreState,
+        refreshUser,
+        hasPermission,
+        hasAnyPermission,
+        hasRole,
         signOut,
         signOutAll,
       }}

@@ -142,4 +142,13 @@ public final class BatchDtos {
             EnrollmentStatus enrollmentStatus
     ) {
     }
+
+    public record AssignedBatchBrief(
+            UUID batchId,
+            String name,
+            String grade,
+            BatchStatus status,
+            int activeEnrollmentCount
+    ) {
+    }
 }

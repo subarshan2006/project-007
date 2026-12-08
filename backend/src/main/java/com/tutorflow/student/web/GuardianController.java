@@ -62,7 +62,7 @@ public class GuardianController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL')")
+    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL') or hasAuthority('STUDENT_REGISTER')")
     @Operation(summary = "Search and filter guardians in the authenticated centre")
     public ResponseEntity<PageResponse<StudentDtos.GuardianDto>> listGuardians(
             @RequestParam(required = false) String query,
@@ -75,7 +75,7 @@ public class GuardianController {
     }
 
     @GetMapping("/{guardianId}")
-    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL')")
+    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL') or hasAuthority('STUDENT_REGISTER')")
     @Operation(summary = "Get a guardian profile and all linked students (siblings)")
     public ResponseEntity<StudentDtos.GuardianDto> getGuardian(@PathVariable UUID guardianId) {
         return ResponseEntity.ok(guardianService.getGuardian(guardianId));

@@ -2,6 +2,7 @@ import { apiFetch } from '../../shared/api/apiClient';
 import { type PageResponse } from '../../shared/auth/authApi';
 
 export type BatchStatus = 'ACTIVE' | 'INACTIVE';
+export type TutorStatus = 'ACTIVE' | 'INACTIVE';
 export type EnrollmentStatus = 'ACTIVE' | 'TRANSFERRED' | 'WITHDRAWN';
 export type SessionType = 'RECURRING' | 'ONE_OFF' | 'RESCHEDULED_REPLACEMENT';
 export type SessionStatus = 'SCHEDULED' | 'CANCELLED' | 'RESCHEDULED' | 'COMPLETED';
@@ -145,6 +146,7 @@ export function fetchBatches(params: {
   query?: string;
   status?: BatchStatus | '';
   grade?: string;
+  scope?: 'ALL' | 'ASSIGNED';
   page?: number;
   size?: number;
 }): Promise<PageResponse<BatchDto>> {
@@ -152,6 +154,7 @@ export function fetchBatches(params: {
   if (params.query?.trim()) qs.set('query', params.query.trim());
   if (params.status) qs.set('status', params.status);
   if (params.grade?.trim()) qs.set('grade', params.grade.trim());
+  if (params.scope) qs.set('scope', params.scope);
   qs.set('page', String(params.page ?? 0));
   qs.set('size', String(params.size ?? 50));
   return apiFetch<PageResponse<BatchDto>>(`/api/v1/batches?${qs.toString()}`);
@@ -277,11 +280,13 @@ export function fetchClassSessions(params: {
   batchId?: string;
   fromDate?: string;
   toDate?: string;
+  scope?: 'ALL' | 'ASSIGNED';
 }): Promise<ClassSessionDto[]> {
   const qs = new URLSearchParams();
   if (params.batchId) qs.set('batchId', params.batchId);
   if (params.fromDate) qs.set('fromDate', params.fromDate);
   if (params.toDate) qs.set('toDate', params.toDate);
+  if (params.scope) qs.set('scope', params.scope);
   return apiFetch<ClassSessionDto[]>(`/api/v1/class-sessions?${qs.toString()}`);
 }
 

@@ -12,14 +12,17 @@ import com.tutorflow.common.error.ErrorCode;
 import com.tutorflow.identity.domain.AuthSession;
 import com.tutorflow.identity.domain.MembershipStatus;
 import com.tutorflow.identity.domain.Permission;
+import com.tutorflow.identity.domain.PermissionOverrideEffect;
 import com.tutorflow.identity.domain.Role;
 import com.tutorflow.identity.domain.TenantMembership;
 import com.tutorflow.identity.domain.User;
+import com.tutorflow.identity.domain.UserPermissionOverride;
 import com.tutorflow.identity.domain.UserRole;
 import com.tutorflow.identity.domain.UserStatus;
 import com.tutorflow.identity.repository.AuthSessionRepository;
 import com.tutorflow.identity.repository.RoleRepository;
 import com.tutorflow.identity.repository.TenantMembershipRepository;
+import com.tutorflow.identity.repository.UserPermissionOverrideRepository;
 import com.tutorflow.identity.repository.UserRepository;
 import com.tutorflow.identity.repository.UserRoleRepository;
 import com.tutorflow.tenant.domain.TenantStatus;
@@ -40,6 +43,7 @@ public class UserAuthorityResolver {
     private final TenantMembershipRepository membershipRepository;
     private final UserRoleRepository userRoleRepository;
     private final RoleRepository roleRepository;
+    private final UserPermissionOverrideRepository overrideRepository;
     private final TenantService tenantService;
     private final Clock clock;
 
@@ -49,6 +53,7 @@ public class UserAuthorityResolver {
             TenantMembershipRepository membershipRepository,
             UserRoleRepository userRoleRepository,
             RoleRepository roleRepository,
+            UserPermissionOverrideRepository overrideRepository,
             TenantService tenantService,
             Clock clock
     ) {
@@ -57,6 +62,7 @@ public class UserAuthorityResolver {
         this.membershipRepository = membershipRepository;
         this.userRoleRepository = userRoleRepository;
         this.roleRepository = roleRepository;
+        this.overrideRepository = overrideRepository;
         this.tenantService = tenantService;
         this.clock = clock;
     }
@@ -107,21 +113,85 @@ public class UserAuthorityResolver {
     @Transactional(readOnly = true)
     public RolePermissionBundle loadRolesAndPermissions(UUID tenantId, UUID userId) {
         List<UserRole> userRoles = userRoleRepository.findByTenantIdAndUserId(tenantId, userId);
-        if (userRoles.isEmpty()) {
-            return new RolePermissionBundle(Set.of(), Set.of());
-        }
-        List<UUID> roleIds = userRoles.stream().map(UserRole::getRoleId).toList();
-        List<Role> roles = roleRepository.findAllByIdInWithPermissions(roleIds);
-
         Set<String> roleCodes = new LinkedHashSet<>();
         Set<String> permissionCodes = new LinkedHashSet<>();
-        for (Role role : roles) {
-            roleCodes.add(role.getCode());
-            for (Permission permission : role.getPermissions()) {
-                permissionCodes.add(permission.getCode());
+
+        if (!userRoles.isEmpty()) {
+            List<UUID> roleIds = userRoles.stream().map(UserRole::getRoleId).toList();
+            List<Role> roles = roleRepository.findAllByIdInWithPermissions(roleIds);
+            for (Role role : roles) {
+                roleCodes.add(role.getCode());
+                for (Permission permission : role.getPermissions()) {
+                    permissionCodes.add(permission.getCode());
+                }
             }
         }
+
+        List<UserPermissionOverride> overrides =
+                overrideRepository.findByTenantIdAndUserIdWithPermission(tenantId, userId);
+        for (UserPermissionOverride override : overrides) {
+            String code = override.getPermission().getCode();
+            if (override.getEffect() == PermissionOverrideEffect.GRANT) {
+                permissionCodes.add(code);
+            } else if (override.getEffect() == PermissionOverrideEffect.REVOKE) {
+                permissionCodes.remove(code);
+            }
+        }
+
         return new RolePermissionBundle(Set.copyOf(roleCodes), Set.copyOf(permissionCodes));
+    }
+
+    public static List<String> resolveAvailableModes(Set<String> roles, Set<String> permissions) {
+        Set<String> safeRoles = roles == null ? Set.of() : roles;
+        Set<String> safePerms = permissions == null ? Set.of() : permissions;
+
+        boolean canAdmin = safeRoles.contains("CENTRE_ADMIN")
+                || hasAny(safePerms,
+                        "CENTRE_MANAGE",
+                        "USERS_MANAGE_TUTORS",
+                        "SETTINGS_MANAGE",
+                        "STUDENT_VIEW_ALL",
+                        "BATCH_VIEW_ALL",
+                        "REPORTS_VIEW_ALL");
+
+        boolean canTutor = safeRoles.contains("TUTOR")
+                || hasAny(safePerms,
+                        "BATCH_VIEW_ASSIGNED",
+                        "STUDENT_VIEW_ASSIGNED",
+                        "ATTENDANCE_MARK",
+                        "ACADEMICS_MANAGE");
+
+        java.util.ArrayList<String> modes = new java.util.ArrayList<>(2);
+        if (canAdmin) {
+            modes.add("ADMIN");
+        }
+        if (canTutor) {
+            modes.add("TUTOR");
+        }
+        if (modes.isEmpty()) {
+            modes.add("TUTOR");
+        }
+        return List.copyOf(modes);
+    }
+
+    public static String resolveEffectiveMode(Set<String> roles, Set<String> permissions, String requestedMode) {
+        List<String> available = resolveAvailableModes(roles, permissions);
+        if (requestedMode != null) {
+            String normalized = requestedMode.trim().toUpperCase(java.util.Locale.ROOT);
+            if (available.contains(normalized)) {
+                return normalized;
+            }
+        }
+        return available.get(0);
+    }
+
+    private static boolean hasAny(Set<String> permissions, String... codes) {
+        for (String code : codes) {
+            if (permissions.contains(code)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public record RolePermissionBundle(Set<String> roles, Set<String> permissions) {

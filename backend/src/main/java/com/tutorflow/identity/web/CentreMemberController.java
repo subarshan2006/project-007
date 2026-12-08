@@ -35,7 +35,7 @@ public class CentreMemberController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('CENTRE_VIEW')")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('USERS_MANAGE_TUTORS')")
     @Operation(summary = "List members belonging to the authenticated tuition centre")
     public ResponseEntity<List<CentreMemberService.CentreMemberDto>> listMembers() {
         return ResponseEntity.ok(memberService.listCurrentCentreMembers());

@@ -1,8 +1,21 @@
-import { ShieldCheck, GraduationCap } from 'lucide-react';
+import { ShieldCheck, GraduationCap, Lock } from 'lucide-react';
 import { useWorkspaceMode } from '../theme/ModeContext';
 
 export function ModeSwitcher() {
-  const { mode, setMode } = useWorkspaceMode();
+  const { mode, canSwitchMode, setMode } = useWorkspaceMode();
+
+  if (!canSwitchMode) {
+    return (
+      <div
+        role="status"
+        aria-label="Locked workspace mode"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#BAE6FD] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--tf-sky-800)]"
+      >
+        <Lock className="h-3.5 w-3.5 text-[var(--tf-sky-700)]" aria-hidden="true" />
+        Tutor Mode Locked
+      </div>
+    );
+  }
 
   return (
     <div

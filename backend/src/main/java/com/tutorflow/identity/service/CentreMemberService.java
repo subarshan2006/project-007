@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.tutorflow.audit.service.AuditRecorder;
+import com.tutorflow.batch.service.BatchService;
 import com.tutorflow.common.error.ApiException;
 import com.tutorflow.common.error.ErrorCode;
 import com.tutorflow.common.tenant.TenantContextHolder;
@@ -21,6 +22,7 @@ import com.tutorflow.identity.repository.TenantMembershipRepository;
 import com.tutorflow.identity.repository.UserRepository;
 import com.tutorflow.identity.security.AuthenticatedPrincipal;
 import com.tutorflow.identity.security.UserAuthorityResolver;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +38,7 @@ public class CentreMemberService {
     private final UserAuthorityResolver authorityResolver;
     private final AuthSessionRepository sessionRepository;
     private final AuditRecorder auditRecorder;
+    private final ObjectProvider<BatchService> batchServiceProvider;
     private final Clock clock;
 
     public CentreMemberService(
@@ -44,6 +47,7 @@ public class CentreMemberService {
             UserAuthorityResolver authorityResolver,
             AuthSessionRepository sessionRepository,
             AuditRecorder auditRecorder,
+            ObjectProvider<BatchService> batchServiceProvider,
             Clock clock
     ) {
         this.membershipRepository = membershipRepository;
@@ -51,6 +55,7 @@ public class CentreMemberService {
         this.authorityResolver = authorityResolver;
         this.sessionRepository = sessionRepository;
         this.auditRecorder = auditRecorder;
+        this.batchServiceProvider = batchServiceProvider;
         this.clock = clock;
     }
 
@@ -83,6 +88,17 @@ public class CentreMemberService {
             UUID targetUserId,
             MembershipStatus newMembershipStatus,
             UserStatus newUserStatus
+    ) {
+        return updateMemberStatus(actor, targetUserId, newMembershipStatus, newUserStatus, true);
+    }
+
+    @Transactional
+    public CentreMemberDto updateMemberStatus(
+            AuthenticatedPrincipal actor,
+            UUID targetUserId,
+            MembershipStatus newMembershipStatus,
+            UserStatus newUserStatus,
+            boolean autoUnassignTutor
     ) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         TenantMembership membership = membershipRepository.findByTenantIdAndUserId(tenantId, targetUserId)
@@ -128,6 +144,13 @@ public class CentreMemberService {
                 session.setRevocationReason("MEMBER_STATUS_CHANGED");
             }
             sessionRepository.saveAll(activeSessions);
+
+            if (autoUnassignTutor) {
+                BatchService batchService = batchServiceProvider != null ? batchServiceProvider.getIfAvailable() : null;
+                if (batchService != null) {
+                    batchService.deactivateAndReassignTutor(tenantId, targetUserId, null);
+                }
+            }
         }
 
         Map<String, Object> after = new LinkedHashMap<>();
@@ -157,7 +180,7 @@ public class CentreMemberService {
         );
     }
 
-    private long countOtherActiveAdmins(UUID tenantId, UUID excludedUserId) {
+    public long countOtherActiveAdmins(UUID tenantId, UUID excludedUserId) {
         return membershipRepository.findByTenantIdOrderByJoinedAtAsc(tenantId).stream()
                 .filter(m -> !m.getUserId().equals(excludedUserId))
                 .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)

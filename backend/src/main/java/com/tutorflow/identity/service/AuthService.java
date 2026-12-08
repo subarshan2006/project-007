@@ -641,6 +641,7 @@ public class AuthService {
                         principal.owner(),
                         principal.roles(),
                         principal.permissions(),
+                        UserAuthorityResolver.resolveAvailableModes(principal.roles(), principal.permissions()),
                         user.getLastLoginAt()
                 ),
                 centre,
@@ -682,6 +683,7 @@ public class AuthService {
                         membership.isOwner(),
                         bundle.roles(),
                         bundle.permissions(),
+                        UserAuthorityResolver.resolveAvailableModes(bundle.roles(), bundle.permissions()),
                         user.getLastLoginAt()
                 ),
                 tenant
@@ -867,6 +869,7 @@ public class AuthService {
             boolean owner,
             Set<String> roles,
             Set<String> permissions,
+            List<String> availableModes,
             Instant lastLoginAt
     ) {
     }

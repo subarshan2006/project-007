@@ -3,6 +3,7 @@ import { apiFetch } from '../api/apiClient';
 export type TenantStatus = 'PENDING_ACTIVATION' | 'ACTIVE' | 'SUSPENDED';
 export type UserStatus = 'PENDING_ACTIVATION' | 'ACTIVE' | 'DISABLED';
 export type MembershipStatus = 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+export type BackendWorkspaceMode = 'ADMIN' | 'TUTOR';
 
 export interface UserSummary {
   id: string;
@@ -14,7 +15,46 @@ export interface UserSummary {
   owner: boolean;
   roles: string[];
   permissions: string[];
+  availableModes?: BackendWorkspaceMode[];
   lastLoginAt?: string | null;
+}
+
+export function resolveAvailableWorkspaceModes(user: UserSummary | null): ('admin' | 'tutor')[] {
+  if (!user) {
+    return ['admin', 'tutor'];
+  }
+  if (user.availableModes && user.availableModes.length > 0) {
+    const mapped = user.availableModes
+      .map((m) => (m === 'ADMIN' ? 'admin' : 'tutor') as 'admin' | 'tutor')
+      .filter((v, idx, arr) => arr.indexOf(v) === idx);
+    if (mapped.length > 0) {
+      return mapped;
+    }
+  }
+  const perms = new Set(user.permissions ?? []);
+  const roles = new Set(user.roles ?? []);
+  const canAdmin =
+    roles.has('CENTRE_ADMIN') ||
+    [
+      'CENTRE_MANAGE',
+      'USERS_MANAGE_TUTORS',
+      'SETTINGS_MANAGE',
+      'STUDENT_VIEW_ALL',
+      'BATCH_VIEW_ALL',
+      'REPORTS_VIEW_ALL',
+    ].some((p) => perms.has(p));
+
+  const canTutor =
+    roles.has('TUTOR') ||
+    roles.has('CENTRE_ADMIN') ||
+    ['BATCH_VIEW_ASSIGNED', 'STUDENT_VIEW_ASSIGNED', 'ATTENDANCE_MARK', 'ACADEMICS_MANAGE'].some((p) =>
+      perms.has(p)
+    );
+
+  const modes: ('admin' | 'tutor')[] = [];
+  if (canAdmin) modes.push('admin');
+  if (canTutor) modes.push('tutor');
+  return modes.length > 0 ? modes : ['tutor'];
 }
 
 export interface CentreProfile {

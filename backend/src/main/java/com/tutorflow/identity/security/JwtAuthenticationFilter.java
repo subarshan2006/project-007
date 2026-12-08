@@ -3,6 +3,8 @@ package com.tutorflow.identity.security;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tutorflow.common.error.ApiException;
@@ -112,8 +114,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 authorities.add(new SimpleGrantedAuthority(perm));
             }
 
-            String activeMode = principal.roles().contains("CENTRE_ADMIN") ? "ADMIN" : "TUTOR";
-            TenantContextHolder.set(new TenantContext(principal.tenantId(), principal.userId(), activeMode));
+            String requestedMode = request.getHeader("X-Workspace-Mode");
+            String activeMode = UserAuthorityResolver.resolveEffectiveMode(
+                    principal.roles(),
+                    principal.permissions(),
+                    requestedMode
+            );
+            TenantContextHolder.set(new TenantContext(
+                    principal.tenantId(),
+                    principal.userId(),
+                    activeMode,
+                    principal.roles(),
+                    principal.permissions()
+            ));
 
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(principal, null, authorities);

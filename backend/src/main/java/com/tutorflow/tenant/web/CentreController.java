@@ -61,7 +61,7 @@ public class CentreController {
     }
 
     @GetMapping("/audit-logs")
-    @PreAuthorize("hasAuthority('CENTRE_VIEW')")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('USERS_MANAGE_TUTORS')")
     @Operation(summary = "List tenant-scoped security and centre audit logs")
     public ResponseEntity<PageResponse<AuditRecorder.AuditLogView>> listAuditLogs(
             @RequestParam(defaultValue = "0") int page,

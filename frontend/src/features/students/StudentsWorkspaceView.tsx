@@ -8,6 +8,8 @@ import {
   Users,
 } from 'lucide-react';
 import { ApiError } from '../../shared/api/apiClient';
+import { useAuth } from '../../shared/auth/AuthContext';
+import { useWorkspaceMode } from '../../shared/theme/ModeContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
 import { StudentProfilePanel } from './StudentProfilePanel';
 import {
@@ -48,6 +50,13 @@ function consentTone(status: GuardianConsentStatus) {
 }
 
 export function StudentsWorkspaceView() {
+  const { hasPermission } = useAuth();
+  const { mode } = useWorkspaceMode();
+  const canViewAllStudents = hasPermission('STUDENT_VIEW_ALL');
+  const canRegisterStudents = hasPermission('STUDENT_REGISTER');
+  const canLoadGuardians = canViewAllStudents || canRegisterStudents;
+  const assignedScope = mode === 'tutor' || !canViewAllStudents ? 'ASSIGNED' : 'ALL';
+
   const [subView, setSubView] = useState<SubView>('students');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
@@ -102,6 +111,7 @@ export function StudentsWorkspaceView() {
         status: statusFilter,
         grade: gradeFilter,
         subject: subjectFilter,
+        scope: assignedScope,
         page: 0,
         size: 50,
       });
@@ -114,9 +124,12 @@ export function StudentsWorkspaceView() {
     } finally {
       setLoadingStudents(false);
     }
-  }, [query, statusFilter, gradeFilter, subjectFilter]);
+  }, [query, statusFilter, gradeFilter, subjectFilter, assignedScope]);
 
   const loadGuardians = useCallback(async () => {
+    if (!canLoadGuardians) {
+      return;
+    }
     try {
       const page = await fetchGuardians({
         query: guardianQuery,
@@ -132,7 +145,7 @@ export function StudentsWorkspaceView() {
         text: err instanceof Error ? err.message : 'Unable to load guardians.',
       });
     }
-  }, [guardianQuery, consentFilter, whatsappFilter]);
+  }, [guardianQuery, consentFilter, whatsappFilter, canLoadGuardians]);
 
   useEffect(() => {
     void loadStudents();
@@ -290,17 +303,19 @@ export function StudentsWorkspaceView() {
           >
             Students ({students.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setSubView('guardians')}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold ${
-              subView === 'guardians'
-                ? 'bg-[var(--tf-navy-900)] text-white'
-                : 'border border-[var(--tf-border-input)] bg-white text-[var(--tf-text-primary)]'
-            }`}
-          >
-            Guardians & Consent ({guardians.length})
-          </button>
+          {canLoadGuardians && (
+            <button
+              type="button"
+              onClick={() => setSubView('guardians')}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                subView === 'guardians'
+                  ? 'bg-[var(--tf-navy-900)] text-white'
+                  : 'border border-[var(--tf-border-input)] bg-white text-[var(--tf-text-primary)]'
+              }`}
+            >
+              Guardians & Consent ({guardians.length})
+            </button>
+          )}
         </div>
       </div>
 
@@ -367,14 +382,16 @@ export function StudentsWorkspaceView() {
               />
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowCreateStudent((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--tf-mode-primary-hover)]"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Register Student
-            </button>
+            {canRegisterStudents && (
+              <button
+                type="button"
+                onClick={() => setShowCreateStudent((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--tf-mode-primary-hover)]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Register Student
+              </button>
+            )}
           </div>
 
           {/* Create Student Form */}

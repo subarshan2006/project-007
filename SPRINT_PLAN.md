@@ -69,7 +69,7 @@
 | **1** | Authentication & tenant management | 2 weeks | Independent centre workspaces | `[x] Complete` | [SPRINT_1_AUDIT.md](./docs/audits/SPRINT_1_AUDIT.md) |
 | **2** | Student & guardian management | 2 weeks | Student records | `[x] Complete` | [SPRINT_2_AUDIT.md](./docs/audits/SPRINT_2_AUDIT.md) |
 | **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[x] Complete` | [SPRINT_3_AUDIT.md](./docs/audits/SPRINT_3_AUDIT.md) |
-| **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[ ] Not Started` | `Pending` |
+| **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[x] Complete` | [SPRINT_4_AUDIT.md](./docs/audits/SPRINT_4_AUDIT.md) |
 | **5** | Attendance management | 2 weeks | Reliable attendance | `[ ] Not Started` | `Pending` |
 | **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[ ] Not Started` | `Pending` |
 | **7** | Fee & payment management | 2 weeks | Financial tracking | `[ ] Not Started` | `Pending` |
@@ -84,7 +84,7 @@
 - [ ] **Billing Policy:** Decide whether fees are per student, per batch, per subject, or a combination; define mid-month admission/exit and holidays policy.
 - [ ] **Attendance Policy:** Define whether `Leave` is distinct from `Absent` in attendance percentages and whether `Late` arrivals count as present.
 - [ ] **Guardian Messaging:** Define consent capture, primary-recipient rules, opt-out handling, and approved WhatsApp templates.
-- [ ] **Tutor Permissions:** Decide which actions a centre owner may delegate (specifically student registration, attendance correction, and payment recording).
+- [x] **Tutor Permissions:** Decided & implemented in Sprint 4 — owners can delegate specific capabilities (`STUDENT_REGISTER`, `ATTENDANCE_CORRECT`, `PAYMENT_RECORD`, etc.) to tutors via `user_permission_overrides` without granting Admin Mode access.
 - [ ] **Centre Subscription Model:** Plan future SaaS subscription and usage limits, keeping platform billing strictly separate from tuition fee accounting.
 - [ ] **Data Lifecycle:** Define archival, retention, export, deletion, and account suspension policies for student and guardian records.
 - [ ] **Payment Verification:** Offline payment entries must record who received the payment and whether verification is required.
@@ -188,17 +188,17 @@
 **Duration:** 2 weeks | **Focus:** Provide centre-wide owner control and restricted tutor workflows using one permission system.
 
 #### Implementation Tasks
-- [ ] Build **Admin Dashboard** (Deep Navy shell) with centre-wide students, batches, tutors, classes, attendance, fees, notifications, and activity.
-- [ ] Build **Tutor Dashboard** (Cerulean Sky accent shell) with assigned classes, batches, students, pending attendance, timetable, tests, and remarks.
-- [ ] Implement instant mode switching UI for users holding both permission sets (same account/identity).
-- [ ] Create granular permission groups: `centre`, `student`, `batch`, `attendance`, `fees`, `academics`, `reports`, `users`, `settings`.
-- [ ] Enforce every permission in backend services and APIs (frontend visibility is supplementary only).
-- [ ] Allow owner to add, disable, and assign tutors.
+- [x] Build **Admin Dashboard** (Deep Navy shell) with centre-wide students, batches, tutors, classes, attendance, fees, notifications, and activity.
+- [x] Build **Tutor Dashboard** (Cerulean Sky accent shell) with assigned classes, batches, students, pending attendance, timetable, tests, and remarks.
+- [x] Implement instant mode switching UI for users holding both permission sets (same account/identity).
+- [x] Create granular permission groups: `centre`, `student`, `batch`, `attendance`, `fees`, `academics`, `reports`, `users`, `settings`.
+- [x] Enforce every permission in backend services and APIs (frontend visibility is supplementary only).
+- [x] Allow owner to add, disable, and assign tutors.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Tutor attempts to access another tutor's batch or calls restricted API directly.
-- [ ] Admin revokes access during active session; tutor assigned to multiple batches; tutor removed while work is pending.
-- [ ] Solo teacher uses both modes; accidental removal of last active admin blocked; permission changes reflected cleanly.
+- [x] Tutor attempts to access another tutor's batch or calls restricted API directly.
+- [x] Admin revokes access during active session; tutor assigned to multiple batches; tutor removed while work is pending.
+- [x] Solo teacher uses both modes; accidental removal of last active admin blocked; permission changes reflected cleanly.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Admin & Tutor dashboards work; mode switching works; permissions enforced server-side; assigned-data filtering works; centre-wide view is admin-only; critical access tests pass.

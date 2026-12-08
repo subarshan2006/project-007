@@ -24,6 +24,7 @@ import com.tutorflow.batch.domain.BatchStatus;
 import com.tutorflow.batch.service.BatchDtos;
 import com.tutorflow.batch.service.BatchService;
 import com.tutorflow.batch.service.TutorDirectoryService;
+import com.tutorflow.batch.service.TutorSessionCleanupPort;
 import com.tutorflow.common.error.ApiException;
 import com.tutorflow.common.error.ErrorCode;
 import com.tutorflow.common.error.GlobalExceptionHandler;
@@ -47,7 +48,7 @@ import org.springframework.util.StringUtils;
  * historical schedule preservation, holidays, one-off sessions, cancellations, and rescheduling.
  */
 @Service
-public class TimetableService {
+public class TimetableService implements TutorSessionCleanupPort {
 
     private static final int MAX_GENERATION_DAYS = 180;
 
@@ -133,7 +134,7 @@ public class TimetableService {
     @Transactional(readOnly = true)
     public List<TimetableDtos.ScheduleDto> listBatchSchedules(UUID batchId, boolean includeInactive) {
         UUID tenantId = TenantContextHolder.requireTenantId();
-        batchService.requireBatch(tenantId, batchId);
+        batchService.requireAccessibleBatch(tenantId, batchId);
         List<ClassSchedule> rows = includeInactive
                 ? scheduleRepository.findByTenantIdAndBatchIdOrderByDayOfWeekAscStartTimeAsc(tenantId, batchId)
                 : scheduleRepository.findByTenantIdAndBatchIdAndActiveTrueOrderByDayOfWeekAscStartTimeAsc(tenantId, batchId);
@@ -656,9 +657,45 @@ public class TimetableService {
             LocalDate fromDate,
             LocalDate toDate
     ) {
-        UUID tenantId = TenantContextHolder.requireTenantId();
+        return listSessions(batchId, tutorId, status, fromDate, toDate, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TimetableDtos.ClassSessionDto> listSessions(
+            UUID batchId,
+            UUID tutorId,
+            SessionStatus status,
+            LocalDate fromDate,
+            LocalDate toDate,
+            String scope
+    ) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
         LocalDate from = fromDate != null ? fromDate : todayInCentreZone();
         LocalDate to = toDate != null ? toDate : from.plusDays(30);
+
+        boolean restrictToAssigned = !ctx.hasPermission("BATCH_VIEW_ALL")
+                || "ASSIGNED".equalsIgnoreCase(scope);
+        UUID effectiveTutorFilter = tutorId;
+        if (restrictToAssigned) {
+            UUID callerTutorId = batchService.resolveTutorIdForUser(tenantId, ctx.userId()).orElse(null);
+            if (!ctx.hasPermission("BATCH_VIEW_ALL")
+                    && tutorId != null
+                    && (callerTutorId == null || !callerTutorId.equals(tutorId))) {
+                throw new ApiException(
+                        ErrorCode.FORBIDDEN,
+                        "You can only view class sessions assigned to you."
+                );
+            }
+            if (batchId != null) {
+                batchService.requireAccessibleBatch(tenantId, batchId);
+            }
+            if (callerTutorId == null) {
+                return List.of();
+            }
+            effectiveTutorFilter = callerTutorId;
+        }
+        final UUID finalTutorFilter = effectiveTutorFilter;
 
         List<ClassSession> raw = batchId != null
                 ? sessionRepository.findByTenantIdAndBatchIdAndSessionDateBetweenOrderByStartsAtAsc(
@@ -666,7 +703,7 @@ public class TimetableService {
                 : sessionRepository.findByTenantIdAndSessionDateBetweenOrderByStartsAtAsc(tenantId, from, to);
 
         List<ClassSession> filtered = raw.stream()
-                .filter(s -> tutorId == null || tutorId.equals(s.getTutorId()))
+                .filter(s -> finalTutorFilter == null || finalTutorFilter.equals(s.getTutorId()))
                 .filter(s -> status == null || status == s.getStatus())
                 .toList();
 
@@ -676,15 +713,105 @@ public class TimetableService {
     @Transactional(readOnly = true)
     public TimetableDtos.ClassSessionDto getSession(UUID sessionId) {
         UUID tenantId = TenantContextHolder.requireTenantId();
-        ClassSession session = requireSession(tenantId, sessionId);
+        ClassSession session = requireAccessibleSession(tenantId, sessionId);
         return mapSessions(tenantId, List.of(session)).getFirst();
     }
 
     @Transactional(readOnly = true)
     public List<BatchDtos.EligibleStudentDto> getSessionEligibleStudents(UUID sessionId) {
         UUID tenantId = TenantContextHolder.requireTenantId();
-        ClassSession session = requireSession(tenantId, sessionId);
+        ClassSession session = requireAccessibleSession(tenantId, sessionId);
         return batchService.findEligibleStudentsForBatchOnDate(tenantId, session.getBatchId(), session.getSessionDate());
+    }
+
+    @Override
+    @Transactional
+    public int reassignOrClearFutureUnmarkedSessions(
+            UUID tenantId,
+            UUID oldTutorId,
+            UUID replacementTutorId,
+            LocalDate effectiveFromDate
+    ) {
+        if (oldTutorId == null) {
+            return 0;
+        }
+        List<ClassSession> pending = sessionRepository
+                .findByTenantIdAndTutorIdAndSessionDateGreaterThanEqualAndStatusAndHasAttendanceFalse(
+                        tenantId,
+                        oldTutorId,
+                        effectiveFromDate,
+                        SessionStatus.SCHEDULED
+                );
+        if (pending.isEmpty()) {
+            return 0;
+        }
+        for (ClassSession session : pending) {
+            session.setTutorId(replacementTutorId);
+        }
+        sessionRepository.saveAll(pending);
+        return pending.size();
+    }
+
+    @Override
+    @Transactional
+    public int assignBatchFutureUnmarkedSessions(
+            UUID tenantId,
+            UUID batchId,
+            UUID newTutorId,
+            LocalDate effectiveFromDate
+    ) {
+        if (batchId == null) {
+            return 0;
+        }
+        List<ClassSession> pending = sessionRepository
+                .findByTenantIdAndBatchIdAndSessionDateGreaterThanEqualAndStatusAndHasAttendanceFalse(
+                        tenantId,
+                        batchId,
+                        effectiveFromDate,
+                        SessionStatus.SCHEDULED
+                );
+        if (pending.isEmpty()) {
+            return 0;
+        }
+        for (ClassSession session : pending) {
+            session.setTutorId(newTutorId);
+        }
+        sessionRepository.saveAll(pending);
+        return pending.size();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countFutureScheduledSessionsForTutor(UUID tenantId, UUID tutorId, LocalDate fromDate) {
+        if (tutorId == null) {
+            return 0L;
+        }
+        return sessionRepository
+                .countByTenantIdAndTutorIdAndSessionDateGreaterThanEqualAndStatusAndHasAttendanceFalse(
+                        tenantId,
+                        tutorId,
+                        fromDate,
+                        SessionStatus.SCHEDULED
+                );
+    }
+
+    private ClassSession requireAccessibleSession(UUID tenantId, UUID sessionId) {
+        ClassSession session = requireSession(tenantId, sessionId);
+        TenantContext ctx = TenantContextHolder.get().orElse(null);
+        if (ctx != null && !ctx.hasPermission("BATCH_VIEW_ALL")) {
+            UUID callerTutorId = batchService.resolveTutorIdForUser(tenantId, ctx.userId()).orElse(null);
+            Batch batch = batchService.requireBatch(tenantId, session.getBatchId());
+            boolean ownsSession = callerTutorId != null
+                    && (callerTutorId.equals(session.getTutorId())
+                            || callerTutorId.equals(batch.getAssignedTutorId()));
+            if (!ownsSession) {
+                throw new ApiException(
+                        ErrorCode.FORBIDDEN,
+                        "You can only access class sessions assigned to you."
+                );
+            }
+        }
+        return session;
     }
 
     private void assertNoScheduleOverlaps(

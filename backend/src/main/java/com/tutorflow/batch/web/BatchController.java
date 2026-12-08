@@ -68,10 +68,11 @@ public class BatchController {
             @RequestParam(required = false) BatchStatus status,
             @RequestParam(required = false) String grade,
             @RequestParam(required = false) UUID tutorId,
+            @RequestParam(required = false) String scope,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(batchService.listBatches(query, status, grade, tutorId, page, size));
+        return ResponseEntity.ok(batchService.listBatches(query, status, grade, tutorId, scope, page, size));
     }
 
     @GetMapping("/{batchId}")

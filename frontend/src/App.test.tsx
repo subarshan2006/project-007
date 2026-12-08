@@ -36,10 +36,95 @@ const MOCK_SESSION = {
     emailVerified: true,
     owner: true,
     roles: ['CENTRE_ADMIN'],
-    permissions: ['CENTRE_VIEW', 'CENTRE_MANAGE'],
+    permissions: [
+      'CENTRE_VIEW',
+      'CENTRE_MANAGE',
+      'STUDENT_VIEW_ALL',
+      'STUDENT_VIEW_ASSIGNED',
+      'STUDENT_REGISTER',
+      'STUDENT_ARCHIVE',
+      'BATCH_VIEW_ALL',
+      'BATCH_VIEW_ASSIGNED',
+      'BATCH_MANAGE',
+      'ATTENDANCE_MARK',
+      'ATTENDANCE_CORRECT',
+      'ATTENDANCE_VIEW_ALL',
+      'USERS_MANAGE_TUTORS',
+      'SETTINGS_MANAGE',
+    ],
+    availableModes: ['ADMIN', 'TUTOR'],
     lastLoginAt: '2026-12-08T11:55:00Z',
   },
   centre: MOCK_CENTRE,
+};
+
+const MOCK_ADMIN_DASHBOARD = {
+  centre: {
+    id: MOCK_CENTRE.id,
+    code: MOCK_CENTRE.code,
+    name: MOCK_CENTRE.name,
+    currencyCode: MOCK_CENTRE.currencyCode,
+    timezone: MOCK_CENTRE.timezone,
+  },
+  studentStats: { total: 12, active: 10, inactive: 1, archived: 1 },
+  batchStats: { total: 3, active: 3, inactive: 0, unassignedActiveCount: 0, totalActiveEnrollments: 18 },
+  tutorStats: { activeTutors: 2, todayClassesCount: 1, pendingAttendanceCount: 1 },
+  todayClasses: [],
+  upcomingClasses: [],
+  unassignedBatches: [],
+  hooks: {
+    attendance: { sprintTag: 'Sprint 5', pendingAttendanceSessions: 1, todaySessionsTotal: 1, ready: false },
+    fees: { sprintTag: 'Sprint 7', currencyCode: 'INR', pendingInvoicesCount: 0, overdueAmount: '0.00', ready: false },
+    notifications: { sprintTag: 'Sprint 6', queuedCount: 0, ready: false },
+  },
+  recentActivity: [],
+};
+
+const MOCK_TUTOR_DASHBOARD = {
+  centre: {
+    id: MOCK_CENTRE.id,
+    code: MOCK_CENTRE.code,
+    name: MOCK_CENTRE.name,
+    currencyCode: MOCK_CENTRE.currencyCode,
+    timezone: MOCK_CENTRE.timezone,
+  },
+  hasTutorProfile: true,
+  tutorProfile: {
+    id: '99999999-9999-9999-9999-999999999999',
+    fullName: 'Ravi Verma',
+    email: 'ravi@apex.in',
+    subjects: ['Physics'],
+    status: 'ACTIVE',
+    createdAt: '2026-12-01T10:00:00Z',
+  },
+  canSwitchToAdmin: false,
+  summary: {
+    assignedBatchCount: 1,
+    assignedStudentCount: 4,
+    todayClassesCount: 1,
+    upcomingClassesCount: 2,
+    pendingAttendanceCount: 1,
+  },
+  assignedBatches: [
+    {
+      id: '88888888-8888-8888-8888-888888888888',
+      name: 'Grade 10 Physics Batch',
+      grade: 'Grade 10',
+      subjects: ['Physics'],
+      status: 'ACTIVE',
+      activeEnrollmentCount: 4,
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-08T10:00:00Z',
+    },
+  ],
+  todayClasses: [],
+  pendingAttendanceSessions: [],
+  upcomingClasses: [],
+  hooks: {
+    attendance: { sprintTag: 'Sprint 5', pendingAttendanceSessions: 1, todaySessionsTotal: 1, ready: false },
+    academics: { sprintTag: 'Sprint 9', recentTestsCount: 0, pendingRemarksCount: 0, ready: false },
+    notifications: { sprintTag: 'Sprint 6', queuedCount: 0, ready: false },
+  },
 };
 
 describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
@@ -133,6 +218,22 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
           ok: true,
           status: 200,
           text: async () => JSON.stringify(MOCK_SESSION),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/dashboard/tutor')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ...MOCK_TUTOR_DASHBOARD, canSwitchToAdmin: true }),
         } as Response;
       }
 
@@ -352,6 +453,10 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
         } as Response;
       }
 
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD) } as Response;
+      }
+
       if (url.endsWith('/api/v1/system/health')) {
         return {
           ok: true,
@@ -554,6 +659,18 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
         } as Response;
       }
 
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD) } as Response;
+      }
+
+      if (url.endsWith('/api/v1/system/health')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: 'UP', service: 'tutorflow-backend', profile: 'dev', utcTimestamp: '2026-12-08T12:00:00Z' }),
+        } as Response;
+      }
+
       if (url.includes('/api/v1/batches?') && method === 'GET') {
         return {
           ok: true,
@@ -694,6 +811,238 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Generate Class Sessions/i }));
     await waitFor(() => {
       expect(screen.getByText(/Generated 1 sessions/i)).toBeInTheDocument();
+    });
+  });
+
+  it('supports Admin Tutors & Access management and 9-group permission delegation', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    let accounts: Array<{
+      userId: string;
+      tutorProfileId: string | null;
+      fullName: string;
+      email: string;
+      phone?: string;
+      userStatus: string;
+      membershipStatus: string;
+      owner: boolean;
+      tutorStatus: string | null;
+      subjects: string[];
+      roles: string[];
+      permissions: string[];
+      availableModes: ('ADMIN' | 'TUTOR')[];
+      permissionOverrides: Array<{ permissionCode: string; effect: 'GRANT' | 'REVOKE' }>;
+      assignedBatches: Array<{ batchId: string; name: string; grade: string; status: string; activeEnrollmentCount: number }>;
+      pendingSessionCount: number;
+      joinedAt: string;
+    }> = [
+      {
+        userId: MOCK_SESSION.user.id,
+        tutorProfileId: null,
+        fullName: 'Meera Sharma',
+        email: 'meera@apex.in',
+        phone: '+91 9876543210',
+        userStatus: 'ACTIVE',
+        membershipStatus: 'ACTIVE',
+        owner: true,
+        tutorStatus: null,
+        subjects: [],
+        roles: ['CENTRE_ADMIN'],
+        permissions: MOCK_SESSION.user.permissions,
+        availableModes: ['ADMIN', 'TUTOR'],
+        permissionOverrides: [],
+        assignedBatches: [],
+        pendingSessionCount: 0,
+        joinedAt: '2026-12-01T10:00:00Z',
+      },
+      {
+        userId: 'aaaa1111-1111-1111-1111-111111111111',
+        tutorProfileId: '99999999-9999-9999-9999-999999999999',
+        fullName: 'Ravi Verma',
+        email: 'ravi@apex.in',
+        userStatus: 'ACTIVE',
+        membershipStatus: 'ACTIVE',
+        owner: false,
+        tutorStatus: 'ACTIVE',
+        subjects: ['Physics'],
+        roles: ['TUTOR'],
+        permissions: ['CENTRE_VIEW', 'STUDENT_VIEW_ASSIGNED', 'BATCH_VIEW_ASSIGNED', 'ATTENDANCE_MARK'],
+        availableModes: ['TUTOR'],
+        permissionOverrides: [],
+        assignedBatches: [],
+        pendingSessionCount: 0,
+        joinedAt: '2026-12-02T10:00:00Z',
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ user: MOCK_SESSION.user, centre: MOCK_CENTRE, sessionId: MOCK_SESSION.sessionId }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD) } as Response;
+      }
+      if (url.endsWith('/api/v1/system/health')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: 'UP', service: 'tutorflow-backend', profile: 'dev', utcTimestamp: '2026-12-08T12:00:00Z' }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/centre/tutors') && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(accounts) } as Response;
+      }
+      if (url.endsWith('/api/v1/centre/permissions')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              groups: [
+                {
+                  group: 'STUDENT',
+                  permissions: [
+                    { code: 'STUDENT_REGISTER', permissionGroup: 'STUDENT', description: 'Register or edit students' },
+                    { code: 'STUDENT_VIEW_ASSIGNED', permissionGroup: 'STUDENT', description: 'View assigned students' },
+                  ],
+                },
+                {
+                  group: 'ATTENDANCE',
+                  permissions: [
+                    { code: 'ATTENDANCE_MARK', permissionGroup: 'ATTENDANCE', description: 'Mark class attendance' },
+                  ],
+                },
+              ],
+              roles: [
+                { code: 'CENTRE_ADMIN', name: 'Centre Admin', permissions: ['STUDENT_REGISTER', 'STUDENT_VIEW_ASSIGNED', 'ATTENDANCE_MARK'] },
+                { code: 'TUTOR', name: 'Tutor', permissions: ['STUDENT_VIEW_ASSIGNED', 'ATTENDANCE_MARK'] },
+              ],
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/batches?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items: [], page: 0, size: 100, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/centre/tutors/aaaa1111-1111-1111-1111-111111111111/permissions') && method === 'PUT') {
+        accounts = accounts.map((a) =>
+          a.userId === 'aaaa1111-1111-1111-1111-111111111111'
+            ? {
+                ...a,
+                permissionOverrides: [{ permissionCode: 'STUDENT_REGISTER', effect: 'GRANT' }],
+                permissions: [...a.permissions, 'STUDENT_REGISTER'],
+              }
+            : a
+        );
+        return { ok: true, status: 200, text: async () => JSON.stringify(accounts[1]) } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 4 Admin test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Apex Science Academy — Admin Control Center/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Tutors & Access/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Ravi Verma')).toBeInTheDocument();
+    });
+
+    const permissionButtons = screen.getAllByRole('button', { name: /Permissions/i });
+    fireEvent.click(permissionButtons[1]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Roles & 9-Group Granular Permissions — Ravi Verma/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText('Permission STUDENT_REGISTER'), { target: { value: 'GRANT' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Access Policy/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Updated roles & permissions for Ravi Verma/i)).toBeInTheDocument();
+    });
+  });
+
+  it('locks dedicated Tutor user to Cerulean Tutor Mode and surfaces delegated STUDENT_REGISTER', async () => {
+    const tutorSession = {
+      ...MOCK_SESSION,
+      user: {
+        ...MOCK_SESSION.user,
+        id: 'aaaa1111-1111-1111-1111-111111111111',
+        fullName: 'Ravi Verma',
+        email: 'ravi@apex.in',
+        owner: false,
+        roles: ['TUTOR'],
+        permissions: [
+          'CENTRE_VIEW',
+          'STUDENT_VIEW_ASSIGNED',
+          'STUDENT_REGISTER',
+          'BATCH_VIEW_ASSIGNED',
+          'ATTENDANCE_MARK',
+        ],
+        availableModes: ['TUTOR'],
+      },
+    };
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(tutorSession));
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ user: tutorSession.user, centre: MOCK_CENTRE, sessionId: MOCK_SESSION.sessionId }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/tutor')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_TUTOR_DASHBOARD) } as Response;
+      }
+      if (url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items: [], page: 0, size: 50, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/guardians?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items: [], page: 0, size: 50, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 4 Tutor test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Tutor Mode Locked')).toBeInTheDocument();
+      expect(screen.getByText(/Grade 10 Physics Batch/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Admin Mode/i })).not.toBeInTheDocument();
+    expect(screen.getByText('TUTOR MODE • Assigned Only')).toBeInTheDocument();
+    expect(screen.getByText('Register Students')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /View My Students/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Register Student/i })).toBeInTheDocument();
     });
   });
 });

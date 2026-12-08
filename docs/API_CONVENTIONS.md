@@ -73,12 +73,24 @@ List endpoints return `PageResponse<T>`:
 - **Security Headers & Rate Limiting:** `429 RATE_LIMIT_EXCEEDED` responses include `Retry-After` (seconds) and `retryAfterSeconds`. Any `X-Tenant-Id` header or `tenantId` query parameter that conflicts with the authenticated session's resolved tenant is rejected with `403 FORBIDDEN`.
 
 ## 7. Sprint 2 Student & Guardian Contract
-- **Student Endpoints:** `POST /api/v1/students` (supports `Idempotency-Key`), `GET /api/v1/students` (query/status/grade/subject filters + `PageResponse`), `GET /api/v1/students/{studentId}`, `GET /api/v1/students/{studentId}/profile`, `PATCH /api/v1/students/{studentId}`, `POST /api/v1/students/{studentId}/deactivate`, `POST /api/v1/students/{studentId}/archive`, `POST /api/v1/students/{studentId}/rejoin`.
+- **Student Endpoints:** `POST /api/v1/students` (supports `Idempotency-Key`), `GET /api/v1/students` (query/status/grade/subject/scope filters + `PageResponse`), `GET /api/v1/students/{studentId}`, `GET /api/v1/students/{studentId}/profile`, `PATCH /api/v1/students/{studentId}`, `POST /api/v1/students/{studentId}/deactivate`, `POST /api/v1/students/{studentId}/archive`, `POST /api/v1/students/{studentId}/rejoin`.
 - **Guardian & Relationship Endpoints:** `POST /api/v1/guardians`, `GET /api/v1/guardians`, `GET /api/v1/guardians/{guardianId}`, `PATCH /api/v1/guardians/{guardianId}`, `POST /api/v1/students/{studentId}/guardians`, `PATCH /api/v1/students/{studentId}/guardians/{guardianId}`, `DELETE /api/v1/students/{studentId}/guardians/{guardianId}`.
-- **Authorization:** Read routes require `STUDENT_VIEW_ALL`; registration/edits/linking require `STUDENT_REGISTER`; deactivate/archive/rejoin transitions require `STUDENT_ARCHIVE`.
+- **Authorization:** Read routes require `STUDENT_VIEW_ALL` or `STUDENT_VIEW_ASSIGNED` (users without `STUDENT_VIEW_ALL` are strictly scoped server-side to students enrolled in their assigned batches); registration/edits/linking require `STUDENT_REGISTER`; deactivate/archive/rejoin transitions require `STUDENT_ARCHIVE`.
 
 ## 8. Sprint 3 Batch & Timetable Contract
 - **Tutor & Batch Endpoints:** `POST /api/v1/tutors`, `GET /api/v1/tutors`, `POST /api/v1/batches`, `GET /api/v1/batches`, `GET /api/v1/batches/{batchId}`, `PATCH /api/v1/batches/{batchId}`, `POST /api/v1/batches/{batchId}/activate`, `POST /api/v1/batches/{batchId}/deactivate`.
 - **Enrollment & Transfer Endpoints:** `GET /api/v1/batches/{batchId}/enrollments`, `POST /api/v1/batches/{batchId}/enrollments`, `POST /api/v1/batches/{batchId}/enrollments/{studentId}/withdraw`, `POST /api/v1/batches/{batchId}/enrollments/{studentId}/transfer`.
 - **Timetable, Session & Holiday Endpoints:** `POST/GET /api/v1/batches/{batchId}/schedules`, `PATCH /api/v1/schedules/{scheduleId}`, `POST /api/v1/batches/{batchId}/sessions/generate`, `POST /api/v1/batches/{batchId}/sessions/one-off`, `GET /api/v1/class-sessions`, `GET /api/v1/class-sessions/{sessionId}`, `GET /api/v1/class-sessions/{sessionId}/eligible-students`, `POST /api/v1/class-sessions/{sessionId}/cancel`, `POST /api/v1/class-sessions/{sessionId}/reschedule`, `POST/GET /api/v1/holidays`, `DELETE /api/v1/holidays/{holidayId}`.
-- **Authorization:** Read routes require `BATCH_VIEW_ALL` or `BATCH_VIEW_ASSIGNED`; mutations require `BATCH_MANAGE`.
+- **Authorization:** Read routes require `BATCH_VIEW_ALL` or `BATCH_VIEW_ASSIGNED` (users without `BATCH_VIEW_ALL` are restricted to batches/sessions assigned to their `TutorProfile`, returning `403 FORBIDDEN` on unassigned resources); mutations require `BATCH_MANAGE`.
+
+## 9. Sprint 4 Admin/Tutor Modes, Dashboards & Permission Overrides Contract
+- **Dashboard Endpoints:** `GET /api/v1/dashboard/admin` (requires `CENTRE_MANAGE`, `STUDENT_VIEW_ALL`, or `BATCH_VIEW_ALL`), `GET /api/v1/dashboard/tutor` (requires `BATCH_VIEW_ASSIGNED`, `ATTENDANCE_MARK`, or `STUDENT_VIEW_ASSIGNED`; always scoped strictly to caller's `TutorProfile`).
+- **Tutor Access & Permission Endpoints:**
+  - `GET /api/v1/centre/permissions` — returns all 9 permission groups, 22 granular permissions, and role baselines.
+  - `GET /api/v1/centre/tutors`, `POST /api/v1/centre/tutors` — list & create tutor accounts with roles, `permissionOverrides`, linked `TutorProfile`, and initial batches.
+  - `POST /api/v1/centre/tutors/enable-self` — enables Tutor Mode profile & `TUTOR` role for the authenticated centre admin/owner on the same account.
+  - `PUT /api/v1/centre/tutors/{userId}/permissions` — updates roles and `GRANT`/`REVOKE` overrides (enforces last-active-admin safeguard with `409 CONFLICT`; live-reflected on existing tokens).
+  - `PUT /api/v1/centre/tutors/{userId}/batches` — syncs active batch assignments & upcoming unmarked session ownership.
+  - `POST /api/v1/centre/tutors/{userId}/disable`, `POST /api/v1/centre/tutors/{userId}/reactivate` — revokes sessions immediately while cleanly reassigning or clearing future unmarked sessions and preserving attended historical sessions.
+- **Mode Header & Fail-Closed Resolution:** Clients may pass `X-Workspace-Mode: ADMIN | TUTOR` as a UI workspace hint; `JwtAuthenticationFilter` clamps it strictly against `UserAuthorityResolver.resolveAvailableModes(...)` so tutors cannot elevate privileges via headers.
+

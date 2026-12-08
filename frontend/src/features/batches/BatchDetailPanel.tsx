@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ApiError } from '../../shared/api/apiClient';
+import { useAuth } from '../../shared/auth/AuthContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
 import { type StudentDto, fetchStudents } from '../students/studentsApi';
 import {
@@ -65,6 +66,8 @@ export function BatchDetailPanel({
   onBack: () => void;
   onChanged: () => void;
 }) {
+  const { hasPermission } = useAuth();
+  const canManageBatches = hasPermission('BATCH_MANAGE');
   const [batch, setBatch] = useState<BatchDto | null>(null);
   const [enrollments, setEnrollments] = useState<EnrollmentDto[]>([]);
   const [schedules, setSchedules] = useState<ScheduleDto[]>([]);
@@ -127,7 +130,17 @@ export function BatchDetailPanel({
           fromDate: fromRange.toISOString().slice(0, 10),
           toDate: toRange.toISOString().slice(0, 10),
         }),
-        fetchStudents({ status: 'ACTIVE', page: 0, size: 100 }),
+        canManageBatches
+          ? fetchStudents({ status: 'ACTIVE', page: 0, size: 100 })
+          : Promise.resolve({
+              items: [],
+              page: 0,
+              size: 100,
+              totalElements: 0,
+              totalPages: 0,
+              hasNext: false,
+              hasPrevious: false,
+            }),
       ]);
       setBatch(b);
       setEnrollments(enr);
@@ -142,7 +155,7 @@ export function BatchDetailPanel({
     } finally {
       setLoading(false);
     }
-  }, [batchId]);
+  }, [batchId, canManageBatches]);
 
   useEffect(() => {
     void loadAll();

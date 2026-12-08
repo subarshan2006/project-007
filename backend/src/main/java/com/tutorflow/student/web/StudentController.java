@@ -96,28 +96,29 @@ public class StudentController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL')")
+    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL') or hasAuthority('STUDENT_VIEW_ASSIGNED')")
     @Operation(summary = "Search and filter students in the authenticated centre")
     public ResponseEntity<PageResponse<StudentDtos.StudentDto>> listStudents(
             @RequestParam(required = false) String query,
             @RequestParam(required = false) StudentStatus status,
             @RequestParam(required = false) String grade,
             @RequestParam(required = false) String subject,
+            @RequestParam(required = false) String scope,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(studentService.listStudents(query, status, grade, subject, page, size));
+        return ResponseEntity.ok(studentService.listStudents(query, status, grade, subject, scope, page, size));
     }
 
     @GetMapping("/{studentId}")
-    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL')")
+    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL') or hasAuthority('STUDENT_VIEW_ASSIGNED')")
     @Operation(summary = "Get student details and linked guardians")
     public ResponseEntity<StudentDtos.StudentDto> getStudent(@PathVariable UUID studentId) {
         return ResponseEntity.ok(studentService.getStudent(studentId));
     }
 
     @GetMapping("/{studentId}/profile")
-    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL')")
+    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL') or hasAuthority('STUDENT_VIEW_ASSIGNED')")
     @Operation(summary = "Get consolidated student profile with guardians, lifecycle history, and history tabs")
     public ResponseEntity<StudentDtos.StudentProfileResponse> getStudentProfile(@PathVariable UUID studentId) {
         return ResponseEntity.ok(studentService.getStudentProfile(studentId));

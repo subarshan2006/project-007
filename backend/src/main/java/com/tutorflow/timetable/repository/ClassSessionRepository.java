@@ -61,6 +61,27 @@ public interface ClassSessionRepository extends JpaRepository<ClassSession, UUID
             SessionStatus status
     );
 
+    List<ClassSession> findByTenantIdAndTutorIdAndSessionDateGreaterThanEqualAndStatusAndHasAttendanceFalse(
+            UUID tenantId,
+            UUID tutorId,
+            LocalDate fromDate,
+            SessionStatus status
+    );
+
+    List<ClassSession> findByTenantIdAndBatchIdAndSessionDateGreaterThanEqualAndStatusAndHasAttendanceFalse(
+            UUID tenantId,
+            UUID batchId,
+            LocalDate fromDate,
+            SessionStatus status
+    );
+
+    long countByTenantIdAndTutorIdAndSessionDateGreaterThanEqualAndStatusAndHasAttendanceFalse(
+            UUID tenantId,
+            UUID tutorId,
+            LocalDate fromDate,
+            SessionStatus status
+    );
+
     List<ClassSession> findByTenantIdAndBatchIdAndSessionDateAndStatus(
             UUID tenantId,
             UUID batchId,

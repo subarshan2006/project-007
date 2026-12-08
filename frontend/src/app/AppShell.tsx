@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Building2,
   Users,
+  UserCog,
   CalendarDays,
   CheckSquare,
   MessageSquare,
@@ -17,6 +18,7 @@ import { ModeSwitcher } from '../shared/ui/ModeSwitcher';
 
 export type NavSectionId =
   | 'overview'
+  | 'tutors'
   | 'students'
   | 'batches'
   | 'attendance'
@@ -31,10 +33,18 @@ export interface NavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   sprint: string;
+  requiredAnyPermission?: string[];
 }
 
 export const ADMIN_NAV: NavItem[] = [
   { id: 'overview', label: 'Centre Overview', icon: Building2, sprint: 'S4' },
+  {
+    id: 'tutors',
+    label: 'Tutors & Access',
+    icon: UserCog,
+    sprint: 'S4',
+    requiredAnyPermission: ['USERS_MANAGE_TUTORS', 'CENTRE_MANAGE'],
+  },
   { id: 'students', label: 'Students & Guardians', icon: Users, sprint: 'S2' },
   { id: 'batches', label: 'Batches & Timetable', icon: CalendarDays, sprint: 'S3' },
   { id: 'attendance', label: 'Attendance', icon: CheckSquare, sprint: 'S5' },
@@ -42,12 +52,31 @@ export const ADMIN_NAV: NavItem[] = [
   { id: 'fees', label: 'Fees & Payments', icon: Wallet, sprint: 'S7' },
   { id: 'reports', label: 'Reports & Exports', icon: BarChart3, sprint: 'S8' },
   { id: 'academics', label: 'Academics & AI', icon: BookOpen, sprint: 'S9' },
-  { id: 'settings', label: 'Centre Settings', icon: Settings, sprint: 'S1' },
+  {
+    id: 'settings',
+    label: 'Centre Settings',
+    icon: Settings,
+    sprint: 'S1',
+    requiredAnyPermission: ['CENTRE_MANAGE', 'SETTINGS_MANAGE'],
+  },
 ];
 
 export const TUTOR_NAV: NavItem[] = [
   { id: 'overview', label: 'My Classes Today', icon: CalendarDays, sprint: 'S4' },
-  { id: 'batches', label: 'Assigned Batches', icon: Users, sprint: 'S3' },
+  {
+    id: 'batches',
+    label: 'Assigned Batches',
+    icon: Users,
+    sprint: 'S3',
+    requiredAnyPermission: ['BATCH_VIEW_ASSIGNED', 'BATCH_VIEW_ALL'],
+  },
+  {
+    id: 'students',
+    label: 'My Students',
+    icon: Users,
+    sprint: 'S2',
+    requiredAnyPermission: ['STUDENT_VIEW_ASSIGNED', 'STUDENT_VIEW_ALL', 'STUDENT_REGISTER'],
+  },
   { id: 'attendance', label: 'Mark Attendance', icon: CheckSquare, sprint: 'S5' },
   { id: 'academics', label: 'Tests & Remarks', icon: BookOpen, sprint: 'S9' },
   { id: 'reports', label: 'Batch Reports', icon: BarChart3, sprint: 'S8' },
@@ -63,9 +92,15 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const { mode } = useWorkspaceMode();
-  const { user, centre, signOut } = useAuth();
+  const { user, centre, hasAnyPermission, signOut } = useAuth();
   const isAdmin = mode === 'admin';
-  const navItems = isAdmin ? ADMIN_NAV : TUTOR_NAV;
+  const rawNav = isAdmin ? ADMIN_NAV : TUTOR_NAV;
+  const navItems = rawNav.filter((item) => {
+    if (!item.requiredAnyPermission || item.requiredAnyPermission.length === 0) {
+      return true;
+    }
+    return hasAnyPermission(...item.requiredAnyPermission);
+  });
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[var(--tf-bg-canvas)]">

@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.tutorflow.student.domain.Student;
+import com.tutorflow.student.domain.StudentStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
@@ -15,6 +16,10 @@ public interface StudentRepository extends JpaRepository<Student, UUID>, JpaSpec
     Optional<Student> findByIdAndTenantId(UUID id, UUID tenantId);
 
     List<Student> findByTenantIdAndIdIn(UUID tenantId, Collection<UUID> ids);
+
+    long countByTenantId(UUID tenantId);
+
+    long countByTenantIdAndStatus(UUID tenantId, StudentStatus status);
 
     boolean existsByTenantIdAndAdmissionNumberIgnoreCase(UUID tenantId, String admissionNumber);
 

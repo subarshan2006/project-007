@@ -9,6 +9,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ApiError } from '../../shared/api/apiClient';
+import { useAuth } from '../../shared/auth/AuthContext';
+import { useWorkspaceMode } from '../../shared/theme/ModeContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
 import { BatchDetailPanel } from './BatchDetailPanel';
 import {
@@ -30,6 +32,11 @@ import {
 type SubView = 'batches' | 'sessions' | 'tutors' | 'holidays';
 
 export function BatchesWorkspaceView() {
+  const { hasPermission } = useAuth();
+  const { mode } = useWorkspaceMode();
+  const canManageBatches = hasPermission('BATCH_MANAGE');
+  const assignedScope = mode === 'tutor' || !hasPermission('BATCH_VIEW_ALL') ? 'ASSIGNED' : 'ALL';
+
   const [subView, setSubView] = useState<SubView>('batches');
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
 
@@ -71,12 +78,13 @@ export function BatchesWorkspaceView() {
       to.setDate(to.getDate() + 30);
 
       const [batchPage, tutorList, holidayList, sessionList] = await Promise.all([
-        fetchBatches({ query, status: statusFilter, page: 0, size: 50 }),
-        fetchTutors(),
-        fetchHolidays(),
+        fetchBatches({ query, status: statusFilter, scope: assignedScope, page: 0, size: 50 }),
+        canManageBatches ? fetchTutors() : Promise.resolve([]),
+        canManageBatches ? fetchHolidays() : Promise.resolve([]),
         fetchClassSessions({
           fromDate: from.toISOString().slice(0, 10),
           toDate: to.toISOString().slice(0, 10),
+          scope: assignedScope,
         }),
       ]);
       setBatches(batchPage.items);
@@ -89,7 +97,7 @@ export function BatchesWorkspaceView() {
         text: err instanceof Error ? err.message : 'Unable to load batches and timetable.',
       });
     }
-  }, [query, statusFilter]);
+  }, [query, statusFilter, assignedScope, canManageBatches]);
 
   useEffect(() => {
     void loadAll();
@@ -201,8 +209,12 @@ export function BatchesWorkspaceView() {
             [
               { id: 'batches', label: `Batches (${batches.length})` },
               { id: 'sessions', label: `Sessions (${sessions.length})` },
-              { id: 'tutors', label: `Tutors (${tutors.length})` },
-              { id: 'holidays', label: `Holidays (${holidays.length})` },
+              ...(canManageBatches
+                ? [
+                    { id: 'tutors' as const, label: `Tutors (${tutors.length})` },
+                    { id: 'holidays' as const, label: `Holidays (${holidays.length})` },
+                  ]
+                : []),
             ] as const
           ).map((item) => (
             <button
@@ -262,14 +274,16 @@ export function BatchesWorkspaceView() {
                 <option value="INACTIVE">INACTIVE</option>
               </select>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowCreateBatch((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Create Batch
-            </button>
+            {canManageBatches && (
+              <button
+                type="button"
+                onClick={() => setShowCreateBatch((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Create Batch
+              </button>
+            )}
           </div>
 
           {showCreateBatch && (

@@ -15,4 +15,7 @@ public interface RoleRepository extends JpaRepository<Role, UUID> {
 
     @Query("SELECT DISTINCT r FROM Role r LEFT JOIN FETCH r.permissions WHERE r.id IN :ids")
     List<Role> findAllByIdInWithPermissions(@Param("ids") Collection<UUID> ids);
+
+    @Query("SELECT DISTINCT r FROM Role r LEFT JOIN FETCH r.permissions ORDER BY r.code ASC")
+    List<Role> findAllWithPermissions();
 }

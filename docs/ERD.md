@@ -256,12 +256,24 @@ erDiagram
 - **Tables Added:** `tutor_profiles`, `batches`, `tutor_batch_assignments`, `batch_students`, `class_schedules`, `holidays`, and `class_sessions`.
 - **Integrity & Determinism:** `uq_batches_tenant_name_lower`, `uq_batch_students_active`, `uq_holiday_centre_date`, `uq_holiday_batch_date`, `uq_class_sessions_schedule_date` (prevents duplicate recurring session generation), and composite `(tenant_id, ...)` foreign keys across all relationships.
 
-## 5. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 5. Sprint 4 Permission Overrides & Dual-Mode Schema (`V6__sprint4_permissions_tutor_modes.sql`)
+
+```mermaid
+erDiagram
+    tenant_memberships ||--o{ user_permission_overrides : "customizes"
+    permissions ||--o{ user_permission_overrides : "grants or revokes"
+    users ||--o{ user_permission_overrides : "target user"
+```
+
+- **Table Added:** `user_permission_overrides` (`id`, `tenant_id`, `user_id`, `permission_id`, `effect` `GRANT`/`REVOKE`, `granted_by_user_id`, `created_at`, `updated_at`), with `UNIQUE (tenant_id, user_id, permission_id)` and composite foreign key `(tenant_id, user_id) -> tenant_memberships(tenant_id, user_id) ON DELETE CASCADE`.
+- **Live Authority Resolution:** `UserAuthorityResolver` merges `user_roles -> role_permissions` with per-user `GRANT`/`REVOKE` overrides on every request so role and permission updates take effect immediately on active tokens.
+
+## 6. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
 | Tenant | 0–1 | `tenants`, `tenant_settings` |
-| Authentication | 0–1 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `tenant_memberships`, `auth_sessions`, `auth_tokens` |
+| Authentication | 0–4 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `user_permission_overrides`, `tenant_memberships`, `auth_sessions`, `auth_tokens` |
 | Audit / Reliability | 0 | `audit_logs`, `idempotency_records`, `outbox_events`, `background_job_logs` |
 | Student | 2 | `students`, `guardians`, `student_guardians` |
 | Tutor | 3–4 | `tutor_profiles`, `tutor_batch_assignments` |
@@ -272,7 +284,7 @@ erDiagram
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 6. Flyway Migration & Rollback Considerations
+## 7. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:

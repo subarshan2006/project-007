@@ -6,10 +6,12 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -63,6 +65,7 @@ public class BatchService implements StudentBatchTabPort {
     private final TenantService tenantService;
     private final AuditRecorder auditRecorder;
     private final ObjectProvider<ScheduleConflictChecker> conflictCheckerProvider;
+    private final ObjectProvider<TutorSessionCleanupPort> sessionCleanupPortProvider;
     private final Clock clock;
 
     public BatchService(
@@ -75,6 +78,7 @@ public class BatchService implements StudentBatchTabPort {
             TenantService tenantService,
             AuditRecorder auditRecorder,
             ObjectProvider<ScheduleConflictChecker> conflictCheckerProvider,
+            ObjectProvider<TutorSessionCleanupPort> sessionCleanupPortProvider,
             Clock clock
     ) {
         this.batchRepository = batchRepository;
@@ -86,6 +90,7 @@ public class BatchService implements StudentBatchTabPort {
         this.tenantService = tenantService;
         this.auditRecorder = auditRecorder;
         this.conflictCheckerProvider = conflictCheckerProvider;
+        this.sessionCleanupPortProvider = sessionCleanupPortProvider;
         this.clock = clock;
     }
 
@@ -150,8 +155,42 @@ public class BatchService implements StudentBatchTabPort {
             int page,
             int size
     ) {
-        UUID tenantId = TenantContextHolder.requireTenantId();
+        return listBatches(query, status, grade, tutorId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<BatchDtos.BatchDto> listBatches(
+            String query,
+            BatchStatus status,
+            String grade,
+            UUID tutorId,
+            String scope,
+            int page,
+            int size
+    ) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
         Pageable pageable = PageResponse.boundedPageable(page, size, Sort.by(Sort.Direction.ASC, "name"));
+
+        boolean restrictToAssigned = !ctx.hasPermission("BATCH_VIEW_ALL")
+                || "ASSIGNED".equalsIgnoreCase(scope);
+        UUID effectiveTutorFilter = tutorId;
+        if (restrictToAssigned) {
+            UUID callerTutorId = resolveTutorIdForUser(tenantId, ctx.userId()).orElse(null);
+            if (!ctx.hasPermission("BATCH_VIEW_ALL")
+                    && tutorId != null
+                    && (callerTutorId == null || !callerTutorId.equals(tutorId))) {
+                throw new ApiException(
+                        ErrorCode.FORBIDDEN,
+                        "You can only view batches assigned to you."
+                );
+            }
+            if (callerTutorId == null) {
+                return PageResponse.from(Page.empty(pageable));
+            }
+            effectiveTutorFilter = callerTutorId;
+        }
+        final UUID finalTutorFilter = effectiveTutorFilter;
 
         Specification<Batch> spec = (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -162,8 +201,8 @@ public class BatchService implements StudentBatchTabPort {
             if (StringUtils.hasText(grade)) {
                 predicates.add(cb.equal(cb.lower(root.get("grade")), grade.trim().toLowerCase(Locale.ROOT)));
             }
-            if (tutorId != null) {
-                predicates.add(cb.equal(root.get("assignedTutorId"), tutorId));
+            if (finalTutorFilter != null) {
+                predicates.add(cb.equal(root.get("assignedTutorId"), finalTutorFilter));
             }
             if (StringUtils.hasText(query)) {
                 String pattern = "%" + query.trim().toLowerCase(Locale.ROOT) + "%";
@@ -211,7 +250,7 @@ public class BatchService implements StudentBatchTabPort {
     @Transactional(readOnly = true)
     public BatchDtos.BatchDto getBatch(UUID batchId) {
         UUID tenantId = TenantContextHolder.requireTenantId();
-        Batch batch = requireBatch(tenantId, batchId);
+        Batch batch = requireAccessibleBatch(tenantId, batchId);
         return toDto(tenantId, batch);
     }
 
@@ -262,18 +301,9 @@ public class BatchService implements StudentBatchTabPort {
         }
 
         if (cmd.clearAssignedTutor()) {
-            endActiveTutorAssignments(tenantId, batchId);
-            batch.setAssignedTutorId(null);
+            applySingleBatchTutorChange(tenantId, batch, null, todayInCentreZone(), false);
         } else if (cmd.assignedTutorId() != null && !cmd.assignedTutorId().equals(batch.getAssignedTutorId())) {
-            tutorDirectoryService.requireActiveTutor(tenantId, cmd.assignedTutorId());
-            ScheduleConflictChecker conflictChecker = conflictCheckerProvider != null
-                    ? conflictCheckerProvider.getIfAvailable() : null;
-            if (conflictChecker != null) {
-                conflictChecker.assertNoTutorConflictOnBatchAssignment(tenantId, cmd.assignedTutorId(), batchId);
-            }
-            endActiveTutorAssignments(tenantId, batchId);
-            createTutorAssignment(tenantId, batchId, cmd.assignedTutorId(), todayInCentreZone());
-            batch.setAssignedTutorId(cmd.assignedTutorId());
+            applySingleBatchTutorChange(tenantId, batch, cmd.assignedTutorId(), todayInCentreZone(), true);
         }
 
         Batch saved = batchRepository.save(batch);
@@ -545,7 +575,7 @@ public class BatchService implements StudentBatchTabPort {
     @Transactional(readOnly = true)
     public List<BatchDtos.EnrollmentDto> listBatchEnrollments(UUID batchId, EnrollmentStatus statusFilter) {
         UUID tenantId = TenantContextHolder.requireTenantId();
-        requireBatch(tenantId, batchId);
+        requireAccessibleBatch(tenantId, batchId);
         List<BatchStudent> rows = statusFilter != null
                 ? batchStudentRepository.findByTenantIdAndBatchIdAndStatus(tenantId, batchId, statusFilter)
                 : batchStudentRepository.findByTenantIdAndBatchIdOrderByEnrolledFromDescCreatedAtDesc(tenantId, batchId);
@@ -611,6 +641,241 @@ public class BatchService implements StudentBatchTabPort {
     public Batch requireBatch(UUID tenantId, UUID batchId) {
         return batchRepository.findByIdAndTenantId(batchId, tenantId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Batch not found."));
+    }
+
+    @Transactional(readOnly = true)
+    public Batch requireAccessibleBatch(UUID tenantId, UUID batchId) {
+        Batch batch = requireBatch(tenantId, batchId);
+        assertCanAccessBatch(tenantId, batch);
+        return batch;
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<UUID> resolveTutorIdForUser(UUID tenantId, UUID userId) {
+        if (userId == null) {
+            return Optional.empty();
+        }
+        return tutorRepository.findByTenantIdAndUserId(tenantId, userId)
+                .filter(t -> t.getStatus() == com.tutorflow.batch.domain.TutorStatus.ACTIVE)
+                .map(TutorProfile::getId);
+    }
+
+    public void assertCanAccessBatch(UUID tenantId, Batch batch) {
+        TenantContext ctx = TenantContextHolder.get().orElse(null);
+        if (ctx != null && !ctx.hasPermission("BATCH_VIEW_ALL")) {
+            UUID callerTutorId = resolveTutorIdForUser(tenantId, ctx.userId()).orElse(null);
+            if (callerTutorId == null || !callerTutorId.equals(batch.getAssignedTutorId())) {
+                throw new ApiException(
+                        ErrorCode.FORBIDDEN,
+                        "You can only access batches assigned to you."
+                );
+            }
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> findAssignedStudentIdsForUser(UUID tenantId, UUID userId) {
+        Optional<UUID> tutorId = resolveTutorIdForUser(tenantId, userId);
+        if (tutorId.isEmpty()) {
+            return Set.of();
+        }
+        List<UUID> batchIds = findBatchIdsForTutor(tenantId, tutorId.get());
+        if (batchIds.isEmpty()) {
+            return Set.of();
+        }
+        return batchStudentRepository
+                .findByTenantIdAndBatchIdInAndStatus(tenantId, batchIds, EnrollmentStatus.ACTIVE)
+                .stream()
+                .map(BatchStudent::getStudentId)
+                .collect(Collectors.toSet());
+    }
+
+    @Transactional
+    public void syncTutorBatches(UUID tenantId, UUID tutorId, Collection<UUID> desiredBatchIds) {
+        TutorProfile tutor = tutorDirectoryService.requireActiveTutor(tenantId, tutorId);
+        Set<UUID> desired = desiredBatchIds == null ? Set.of() : new LinkedHashSet<>(desiredBatchIds);
+        LocalDate today = todayInCentreZone();
+        TenantContext ctx = requireContext();
+        TutorSessionCleanupPort cleanup = sessionCleanupPortProvider != null
+                ? sessionCleanupPortProvider.getIfAvailable()
+                : null;
+
+        List<Batch> currentlyAssigned = batchRepository.findByTenantIdAndAssignedTutorId(tenantId, tutor.getId());
+        for (Batch existing : currentlyAssigned) {
+            if (!desired.contains(existing.getId())) {
+                Map<String, Object> before = snapshot(existing);
+                endActiveTutorAssignments(tenantId, existing.getId());
+                existing.setAssignedTutorId(null);
+                Batch saved = batchRepository.save(existing);
+                if (cleanup != null) {
+                    cleanup.assignBatchFutureUnmarkedSessions(tenantId, saved.getId(), null, today);
+                }
+                auditRecorder.record(
+                        tenantId,
+                        ctx.userId(),
+                        "BATCH_TUTOR_UNASSIGNED",
+                        "BATCH",
+                        saved.getId().toString(),
+                        before,
+                        snapshot(saved)
+                );
+            }
+        }
+
+        assignBatchesToTutor(tenantId, tutor.getId(), desired);
+    }
+
+    @Transactional
+    public void assignBatchesToTutor(UUID tenantId, UUID tutorId, Collection<UUID> batchIds) {
+        if (batchIds == null || batchIds.isEmpty()) {
+            return;
+        }
+        TutorProfile tutor = tutorDirectoryService.requireActiveTutor(tenantId, tutorId);
+        LocalDate today = todayInCentreZone();
+        TenantContext ctx = requireContext();
+        for (UUID batchId : batchIds) {
+            Batch batch = requireBatch(tenantId, batchId);
+            if (Objects.equals(batch.getAssignedTutorId(), tutor.getId())) {
+                continue;
+            }
+            Map<String, Object> before = snapshot(batch);
+            applySingleBatchTutorChange(tenantId, batch, tutor.getId(), today, true);
+            Batch saved = batchRepository.save(batch);
+            auditRecorder.record(
+                    tenantId,
+                    ctx.userId(),
+                    "BATCH_TUTOR_ASSIGNED",
+                    "BATCH",
+                    saved.getId().toString(),
+                    before,
+                    snapshot(saved)
+            );
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, List<BatchDtos.AssignedBatchBrief>> mapAssignedBatchesByTutor(UUID tenantId) {
+        List<Batch> all = batchRepository.findByTenantIdOrderByNameAsc(tenantId);
+        List<Batch> assigned = all.stream().filter(b -> b.getAssignedTutorId() != null).toList();
+        if (assigned.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> batchIds = assigned.stream().map(Batch::getId).toList();
+        Map<UUID, Long> activeCounts = batchStudentRepository
+                .findByTenantIdAndBatchIdInAndStatus(tenantId, batchIds, EnrollmentStatus.ACTIVE)
+                .stream()
+                .collect(Collectors.groupingBy(BatchStudent::getBatchId, Collectors.counting()));
+
+        Map<UUID, List<BatchDtos.AssignedBatchBrief>> byTutor = new LinkedHashMap<>();
+        for (Batch batch : assigned) {
+            byTutor.computeIfAbsent(batch.getAssignedTutorId(), k -> new ArrayList<>())
+                    .add(new BatchDtos.AssignedBatchBrief(
+                            batch.getId(),
+                            batch.getName(),
+                            batch.getGrade(),
+                            batch.getStatus(),
+                            activeCounts.getOrDefault(batch.getId(), 0L).intValue()
+                    ));
+        }
+        return byTutor;
+    }
+
+    @Transactional(readOnly = true)
+    public long countPendingSessionsForTutor(UUID tenantId, UUID tutorId) {
+        TutorSessionCleanupPort cleanup = sessionCleanupPortProvider != null
+                ? sessionCleanupPortProvider.getIfAvailable()
+                : null;
+        if (cleanup == null || tutorId == null) {
+            return 0L;
+        }
+        return cleanup.countFutureScheduledSessionsForTutor(tenantId, tutorId, todayInCentreZone());
+    }
+
+    private void applySingleBatchTutorChange(
+            UUID tenantId,
+            Batch batch,
+            UUID nextTutorId,
+            LocalDate effectiveDate,
+            boolean checkScheduleConflict
+    ) {
+        if (nextTutorId != null) {
+            tutorDirectoryService.requireActiveTutor(tenantId, nextTutorId);
+            if (checkScheduleConflict) {
+                ScheduleConflictChecker conflictChecker = conflictCheckerProvider != null
+                        ? conflictCheckerProvider.getIfAvailable() : null;
+                if (conflictChecker != null) {
+                    conflictChecker.assertNoTutorConflictOnBatchAssignment(tenantId, nextTutorId, batch.getId());
+                }
+            }
+        }
+        endActiveTutorAssignments(tenantId, batch.getId());
+        batch.setAssignedTutorId(nextTutorId);
+        if (nextTutorId != null) {
+            createTutorAssignment(tenantId, batch.getId(), nextTutorId, effectiveDate);
+        }
+        TutorSessionCleanupPort cleanup = sessionCleanupPortProvider != null
+                ? sessionCleanupPortProvider.getIfAvailable()
+                : null;
+        if (cleanup != null) {
+            cleanup.assignBatchFutureUnmarkedSessions(tenantId, batch.getId(), nextTutorId, effectiveDate);
+        }
+    }
+
+    @Transactional
+    public TutorDisableOutcome deactivateAndReassignTutor(UUID tenantId, UUID userId, UUID replacementTutorId) {
+        Optional<TutorProfile> maybeTutor = tutorRepository.findByTenantIdAndUserId(tenantId, userId);
+        if (maybeTutor.isEmpty()) {
+            return new TutorDisableOutcome(null, 0, 0);
+        }
+        TutorProfile tutor = maybeTutor.get();
+        if (replacementTutorId != null) {
+            if (replacementTutorId.equals(tutor.getId())) {
+                throw new ApiException(ErrorCode.CONFLICT, "Replacement tutor must differ from the tutor being disabled.");
+            }
+            tutorDirectoryService.requireActiveTutor(tenantId, replacementTutorId);
+        }
+
+        tutor.setStatus(com.tutorflow.batch.domain.TutorStatus.INACTIVE);
+        tutorRepository.save(tutor);
+
+        LocalDate today = todayInCentreZone();
+        TenantContext ctx = requireContext();
+        List<Batch> assignedBatches = batchRepository.findByTenantIdAndAssignedTutorId(tenantId, tutor.getId());
+        for (Batch batch : assignedBatches) {
+            Map<String, Object> before = snapshot(batch);
+            endActiveTutorAssignments(tenantId, batch.getId());
+            batch.setAssignedTutorId(replacementTutorId);
+            if (replacementTutorId != null) {
+                createTutorAssignment(tenantId, batch.getId(), replacementTutorId, today);
+            }
+            batchRepository.save(batch);
+            auditRecorder.record(
+                    tenantId,
+                    ctx.userId(),
+                    replacementTutorId != null ? "BATCH_TUTOR_REASSIGNED" : "BATCH_TUTOR_UNASSIGNED",
+                    "BATCH",
+                    batch.getId().toString(),
+                    before,
+                    snapshot(batch)
+            );
+        }
+
+        TutorSessionCleanupPort cleanup = sessionCleanupPortProvider != null
+                ? sessionCleanupPortProvider.getIfAvailable()
+                : null;
+        int sessionsHandled = cleanup != null
+                ? cleanup.reassignOrClearFutureUnmarkedSessions(tenantId, tutor.getId(), replacementTutorId, today)
+                : 0;
+
+        return new TutorDisableOutcome(tutor.getId(), assignedBatches.size(), sessionsHandled);
+    }
+
+    public record TutorDisableOutcome(
+            UUID deactivatedTutorProfileId,
+            int updatedBatches,
+            int updatedFutureSessions
+    ) {
     }
 
     @Transactional(readOnly = true)

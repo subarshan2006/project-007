@@ -66,6 +66,48 @@ public class TutorDirectoryService {
         return BatchDtos.TutorDto.from(saved);
     }
 
+    @Transactional
+    public BatchDtos.TutorDto findOrCreateTutorForUser(CreateTutorCommand cmd) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        if (cmd.userId() != null) {
+            var existing = tutorRepository.findByTenantIdAndUserId(tenantId, cmd.userId());
+            if (existing.isPresent()) {
+                TutorProfile tutor = existing.get();
+                boolean reactivated = tutor.getStatus() != TutorStatus.ACTIVE;
+                if (reactivated) {
+                    tutor.setStatus(TutorStatus.ACTIVE);
+                }
+                if (StringUtils.hasText(cmd.fullName())) {
+                    tutor.setFullName(cmd.fullName().trim());
+                }
+                if (StringUtils.hasText(cmd.email())) {
+                    tutor.setEmail(cmd.email().trim().toLowerCase(Locale.ROOT));
+                }
+                if (cmd.phone() != null) {
+                    tutor.setPhone(StringUtils.hasText(cmd.phone()) ? cmd.phone().trim() : null);
+                }
+                if (cmd.subjects() != null && !cmd.subjects().isEmpty()) {
+                    tutor.setSubjects(normalizeSubjects(cmd.subjects()));
+                }
+                TutorProfile saved = tutorRepository.save(tutor);
+                if (reactivated) {
+                    auditRecorder.record(
+                            tenantId,
+                            ctx.userId(),
+                            "TUTOR_PROFILE_REACTIVATED",
+                            "TUTOR_PROFILE",
+                            saved.getId().toString(),
+                            Map.of("status", TutorStatus.INACTIVE.name()),
+                            Map.of("status", TutorStatus.ACTIVE.name())
+                    );
+                }
+                return BatchDtos.TutorDto.from(saved);
+            }
+        }
+        return createTutor(cmd);
+    }
+
     @Transactional(readOnly = true)
     public List<BatchDtos.TutorDto> listTutors(TutorStatus status) {
         UUID tenantId = TenantContextHolder.requireTenantId();
@@ -73,6 +115,17 @@ public class TutorDirectoryService {
                 ? tutorRepository.findByTenantIdAndStatusOrderByFullNameAsc(tenantId, status)
                 : tutorRepository.findByTenantIdOrderByFullNameAsc(tenantId);
         return list.stream().map(BatchDtos.TutorDto::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, BatchDtos.TutorDto> mapTutorsByUserId(UUID tenantId) {
+        Map<UUID, BatchDtos.TutorDto> map = new LinkedHashMap<>();
+        for (TutorProfile tutor : tutorRepository.findByTenantIdOrderByFullNameAsc(tenantId)) {
+            if (tutor.getUserId() != null) {
+                map.put(tutor.getUserId(), BatchDtos.TutorDto.from(tutor));
+            }
+        }
+        return map;
     }
 
     @Transactional(readOnly = true)

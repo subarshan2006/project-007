@@ -16,6 +16,8 @@ public interface BatchRepository extends JpaRepository<Batch, UUID>, JpaSpecific
 
     List<Batch> findByTenantIdAndAssignedTutorId(UUID tenantId, UUID assignedTutorId);
 
+    List<Batch> findByTenantIdOrderByNameAsc(UUID tenantId);
+
     boolean existsByTenantIdAndNameIgnoreCase(UUID tenantId, String name);
 
     boolean existsByTenantIdAndNameIgnoreCaseAndIdNot(UUID tenantId, String name, UUID excludedId);

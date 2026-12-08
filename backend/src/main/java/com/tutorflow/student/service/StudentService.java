@@ -184,8 +184,26 @@ public class StudentService {
             int page,
             int size
     ) {
+        return listStudents(query, status, grade, subject, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<StudentDtos.StudentDto> listStudents(
+            String query,
+            StudentStatus status,
+            String grade,
+            String subject,
+            String scope,
+            int page,
+            int size
+    ) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         Pageable pageable = PageResponse.boundedPageable(page, size, Sort.by(Sort.Direction.ASC, "fullName"));
+
+        Set<UUID> scopedStudentIds = resolveScopedStudentIdsIfRestricted(tenantId, scope);
+        if (scopedStudentIds != null && scopedStudentIds.isEmpty()) {
+            return PageResponse.from(Page.empty(pageable));
+        }
 
         List<UUID> subjectFilteredIds = null;
         if (StringUtils.hasText(subject)) {
@@ -200,6 +218,9 @@ public class StudentService {
         Specification<Student> spec = (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("tenantId"), tenantId));
+            if (scopedStudentIds != null) {
+                predicates.add(root.get("id").in(scopedStudentIds));
+            }
             if (status != null) {
                 predicates.add(cb.equal(root.get("status"), status));
             }
@@ -233,6 +254,7 @@ public class StudentService {
     public StudentDtos.StudentDto getStudent(UUID studentId) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         Student student = requireStudent(studentId, tenantId);
+        assertCanReadStudent(tenantId, studentId);
         List<StudentDtos.LinkedGuardianSummary> guardians =
                 loadLinkedGuardiansMap(tenantId, List.of(studentId)).getOrDefault(studentId, List.of());
         return StudentDtos.StudentDto.from(student, guardians);
@@ -442,6 +464,7 @@ public class StudentService {
     public StudentDtos.StudentProfileResponse getStudentProfile(UUID studentId) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         Student student = requireStudent(studentId, tenantId);
+        assertCanReadStudent(tenantId, studentId);
         List<StudentDtos.LinkedGuardianSummary> guardians =
                 loadLinkedGuardiansMap(tenantId, List.of(studentId)).getOrDefault(studentId, List.of());
         StudentDtos.StudentDto studentDto = StudentDtos.StudentDto.from(student, guardians);
@@ -474,6 +497,36 @@ public class StudentService {
                 new StudentDtos.AcademicTabSection("Sprint 9", 0, List.of(), List.of()),
                 new StudentDtos.CommunicationTabSection("Sprint 6", 0, List.of())
         );
+    }
+
+    private Set<UUID> resolveScopedStudentIdsIfRestricted(UUID tenantId, String requestedScope) {
+        TenantContext ctx = TenantContextHolder.get().orElse(null);
+        if (ctx == null) {
+            return null;
+        }
+        boolean restrictToAssigned = !ctx.hasPermission("STUDENT_VIEW_ALL")
+                || "ASSIGNED".equalsIgnoreCase(requestedScope);
+        if (!restrictToAssigned) {
+            return null;
+        }
+        StudentBatchTabPort batchTabPort = batchTabPortProvider != null ? batchTabPortProvider.getIfAvailable() : null;
+        return batchTabPort != null ? batchTabPort.findAssignedStudentIdsForUser(tenantId, ctx.userId()) : Set.of();
+    }
+
+    private void assertCanReadStudent(UUID tenantId, UUID studentId) {
+        TenantContext ctx = TenantContextHolder.get().orElse(null);
+        if (ctx != null && !ctx.hasPermission("STUDENT_VIEW_ALL")) {
+            StudentBatchTabPort batchTabPort = batchTabPortProvider != null ? batchTabPortProvider.getIfAvailable() : null;
+            Set<UUID> allowed = batchTabPort != null
+                    ? batchTabPort.findAssignedStudentIdsForUser(tenantId, ctx.userId())
+                    : Set.of();
+            if (!allowed.contains(studentId)) {
+                throw new ApiException(
+                        ErrorCode.FORBIDDEN,
+                        "You can only view students enrolled in your assigned batches."
+                );
+            }
+        }
     }
 
     private Student requireStudent(UUID studentId, UUID tenantId) {

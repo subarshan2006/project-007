@@ -57,9 +57,14 @@ interface AuthTransportHooks {
 }
 
 let transportHooks: AuthTransportHooks | null = null;
+let workspaceModeProvider: (() => 'admin' | 'tutor') | null = null;
 
 export function configureAuthTransport(hooks: AuthTransportHooks | null): void {
   transportHooks = hooks;
+}
+
+export function configureWorkspaceModeProvider(provider: (() => 'admin' | 'tutor') | null): void {
+  workspaceModeProvider = provider;
 }
 
 function generateRequestId(): string {
@@ -88,6 +93,9 @@ export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promi
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
+  }
+  if (!headers.has('X-Workspace-Mode') && workspaceModeProvider) {
+    headers.set('X-Workspace-Mode', workspaceModeProvider().toUpperCase());
   }
 
   const response = await fetch(url, { ...init, headers });

@@ -144,9 +144,10 @@ public class TimetableController {
             @RequestParam(required = false) UUID tutorId,
             @RequestParam(required = false) SessionStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) String scope
     ) {
-        return ResponseEntity.ok(timetableService.listSessions(batchId, tutorId, status, fromDate, toDate));
+        return ResponseEntity.ok(timetableService.listSessions(batchId, tutorId, status, fromDate, toDate, scope));
     }
 
     @GetMapping("/class-sessions/{sessionId}")

@@ -172,6 +172,7 @@ export function fetchStudents(params: {
   status?: StudentStatus | '';
   grade?: string;
   subject?: string;
+  scope?: 'ALL' | 'ASSIGNED';
   page?: number;
   size?: number;
 }): Promise<PageResponse<StudentDto>> {
@@ -180,6 +181,7 @@ export function fetchStudents(params: {
   if (params.status) qs.set('status', params.status);
   if (params.grade?.trim()) qs.set('grade', params.grade.trim());
   if (params.subject?.trim()) qs.set('subject', params.subject.trim());
+  if (params.scope) qs.set('scope', params.scope);
   qs.set('page', String(params.page ?? 0));
   qs.set('size', String(params.size ?? 20));
   return apiFetch<PageResponse<StudentDto>>(`/api/v1/students?${qs.toString()}`);
