@@ -5,6 +5,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -19,10 +21,29 @@ public class EnvironmentStartupValidator implements InitializingBean {
 
     private final Environment environment;
     private final TutorFlowProperties properties;
+    private final AuthProperties authProperties;
 
     public EnvironmentStartupValidator(Environment environment, TutorFlowProperties properties) {
+        this(environment, properties, (AuthProperties) null);
+    }
+
+    @Autowired
+    public EnvironmentStartupValidator(
+            Environment environment,
+            TutorFlowProperties properties,
+            ObjectProvider<AuthProperties> authPropertiesProvider
+    ) {
+        this(environment, properties, authPropertiesProvider != null ? authPropertiesProvider.getIfAvailable() : null);
+    }
+
+    EnvironmentStartupValidator(
+            Environment environment,
+            TutorFlowProperties properties,
+            AuthProperties authProperties
+    ) {
         this.environment = environment;
         this.properties = properties;
+        this.authProperties = authProperties;
     }
 
     @Override
@@ -63,6 +84,12 @@ public class EnvironmentStartupValidator implements InitializingBean {
         if (activeProfiles.contains("prod")
                 && (jwtSecret.contains("dev-only") || jwtSecret.contains("replace_with"))) {
             throw new IllegalStateException("Production startup aborted: placeholder JWT secret detected.");
+        }
+
+        if (activeProfiles.contains("prod")
+                && authProperties != null
+                && authProperties.exposeDevTokens()) {
+            throw new IllegalStateException("Production startup aborted: expose-dev-tokens must be false in production.");
         }
     }
 }

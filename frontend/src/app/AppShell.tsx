@@ -9,38 +9,61 @@ import {
   BarChart3,
   BookOpen,
   Settings,
+  LogOut,
 } from 'lucide-react';
+import { useAuth } from '../shared/auth/AuthContext';
 import { useWorkspaceMode } from '../shared/theme/ModeContext';
 import { ModeSwitcher } from '../shared/ui/ModeSwitcher';
 
-interface NavItem {
+export type NavSectionId =
+  | 'overview'
+  | 'students'
+  | 'batches'
+  | 'attendance'
+  | 'whatsapp'
+  | 'fees'
+  | 'reports'
+  | 'academics'
+  | 'settings';
+
+export interface NavItem {
+  id: NavSectionId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   sprint: string;
 }
 
-const ADMIN_NAV: NavItem[] = [
-  { label: 'Centre Overview', icon: Building2, sprint: 'S4' },
-  { label: 'Students & Guardians', icon: Users, sprint: 'S2' },
-  { label: 'Batches & Timetable', icon: CalendarDays, sprint: 'S3' },
-  { label: 'Attendance', icon: CheckSquare, sprint: 'S5' },
-  { label: 'WhatsApp Logs', icon: MessageSquare, sprint: 'S6' },
-  { label: 'Fees & Payments', icon: Wallet, sprint: 'S7' },
-  { label: 'Reports & Exports', icon: BarChart3, sprint: 'S8' },
-  { label: 'Academics & AI', icon: BookOpen, sprint: 'S9' },
-  { label: 'Centre Settings', icon: Settings, sprint: 'S1' },
+export const ADMIN_NAV: NavItem[] = [
+  { id: 'overview', label: 'Centre Overview', icon: Building2, sprint: 'S4' },
+  { id: 'students', label: 'Students & Guardians', icon: Users, sprint: 'S2' },
+  { id: 'batches', label: 'Batches & Timetable', icon: CalendarDays, sprint: 'S3' },
+  { id: 'attendance', label: 'Attendance', icon: CheckSquare, sprint: 'S5' },
+  { id: 'whatsapp', label: 'WhatsApp Logs', icon: MessageSquare, sprint: 'S6' },
+  { id: 'fees', label: 'Fees & Payments', icon: Wallet, sprint: 'S7' },
+  { id: 'reports', label: 'Reports & Exports', icon: BarChart3, sprint: 'S8' },
+  { id: 'academics', label: 'Academics & AI', icon: BookOpen, sprint: 'S9' },
+  { id: 'settings', label: 'Centre Settings', icon: Settings, sprint: 'S1' },
 ];
 
-const TUTOR_NAV: NavItem[] = [
-  { label: 'My Classes Today', icon: CalendarDays, sprint: 'S4' },
-  { label: 'Assigned Batches', icon: Users, sprint: 'S3' },
-  { label: 'Mark Attendance', icon: CheckSquare, sprint: 'S5' },
-  { label: 'Tests & Remarks', icon: BookOpen, sprint: 'S9' },
-  { label: 'Batch Reports', icon: BarChart3, sprint: 'S8' },
+export const TUTOR_NAV: NavItem[] = [
+  { id: 'overview', label: 'My Classes Today', icon: CalendarDays, sprint: 'S4' },
+  { id: 'batches', label: 'Assigned Batches', icon: Users, sprint: 'S3' },
+  { id: 'attendance', label: 'Mark Attendance', icon: CheckSquare, sprint: 'S5' },
+  { id: 'academics', label: 'Tests & Remarks', icon: BookOpen, sprint: 'S9' },
+  { id: 'reports', label: 'Batch Reports', icon: BarChart3, sprint: 'S8' },
 ];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  activeSection,
+  onSelectSection,
+  children,
+}: {
+  activeSection: NavSectionId;
+  onSelectSection: (section: NavSectionId) => void;
+  children: React.ReactNode;
+}) {
   const { mode } = useWorkspaceMode();
+  const { user, centre, signOut } = useAuth();
   const isAdmin = mode === 'admin';
   const navItems = isAdmin ? ADMIN_NAV : TUTOR_NAV;
 
@@ -69,13 +92,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="p-3 flex lg:flex-col gap-1 overflow-x-auto">
-          {navItems.map((item, idx) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
-            const active = idx === 0;
+            const active = item.id === activeSection;
             return (
               <button
                 key={item.label}
                 type="button"
+                onClick={() => onSelectSection(item.id)}
                 className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
                   isAdmin
                     ? active
@@ -87,7 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   {item.label}
                 </span>
                 <span
@@ -114,7 +138,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               : 'bg-[var(--tf-sky-50)] border-[#BAE6FD]'
           }`}
         >
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span
               className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold tracking-wide ${
                 isAdmin
@@ -124,12 +148,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               {isAdmin ? 'ADMIN MODE • Centre-Wide' : 'TUTOR MODE • Assigned Only'}
             </span>
-            <span className="text-xs text-[var(--tf-text-secondary)]">
-              Sprint 0 Foundation Baseline
-            </span>
+            {centre && (
+              <span className="text-xs font-semibold text-[var(--tf-text-primary)]">
+                {centre.name} • {centre.timezone}
+              </span>
+            )}
           </div>
 
-          <ModeSwitcher />
+          <div className="flex flex-wrap items-center gap-3">
+            <ModeSwitcher />
+            {user && (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--tf-text-primary)] hover:bg-[var(--tf-bg-subtle)]"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Sign Out
+              </button>
+            )}
+          </div>
         </header>
 
         <main className="flex-1 p-6 max-w-6xl w-full mx-auto">{children}</main>

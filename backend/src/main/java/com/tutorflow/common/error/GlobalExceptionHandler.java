@@ -32,8 +32,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ApiException.class)
-    public ProblemDetail handleApiException(ApiException ex, HttpServletRequest request) {
-        return buildProblem(ex.errorCode(), ex.getMessage(), request.getRequestURI(), null);
+    public ResponseEntity<ProblemDetail> handleApiException(ApiException ex, HttpServletRequest request) {
+        ProblemDetail problem = buildProblem(
+                ex.errorCode(),
+                ex.getMessage(),
+                request.getRequestURI(),
+                ex.fieldErrors()
+        );
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(ex.errorCode().httpStatus());
+        if (ex.retryAfterSeconds() != null && ex.retryAfterSeconds() > 0) {
+            problem.setProperty("retryAfterSeconds", ex.retryAfterSeconds());
+            builder.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.retryAfterSeconds()));
+        }
+        return builder.body(problem);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)

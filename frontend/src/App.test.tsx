@@ -2,45 +2,304 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import App from './App';
 
-describe('TutorFlow Sprint 0 Foundation App', () => {
+const MOCK_CENTRE = {
+  id: '11111111-1111-1111-1111-111111111111',
+  code: 'apex-academy',
+  name: 'Apex Science Academy',
+  ownerName: 'Meera Sharma',
+  contactEmail: 'meera@apex.in',
+  phone: '+91 9876543210',
+  address: '42 MG Road, Bengaluru',
+  status: 'ACTIVE',
+  timezone: 'Asia/Kolkata',
+  currencyCode: 'INR',
+  attendanceLatePolicy: 'COUNT_AS_PRESENT',
+  billingMode: 'PER_BATCH',
+  whatsappEnabled: false,
+  createdAt: '2026-12-08T10:00:00Z',
+  updatedAt: '2026-12-08T10:00:00Z',
+};
+
+const MOCK_SESSION = {
+  accessToken: 'mock-access-jwt',
+  refreshToken: 'mock-refresh-token',
+  tokenType: 'Bearer',
+  expiresInSeconds: 1800,
+  accessTokenExpiresAt: '2026-12-08T12:30:00Z',
+  sessionId: '22222222-2222-2222-2222-222222222222',
+  user: {
+    id: '33333333-3333-3333-3333-333333333333',
+    email: 'meera@apex.in',
+    fullName: 'Meera Sharma',
+    phone: '+91 9876543210',
+    status: 'ACTIVE',
+    emailVerified: true,
+    owner: true,
+    roles: ['CENTRE_ADMIN'],
+    permissions: ['CENTRE_VIEW', 'CENTRE_MANAGE'],
+    lastLoginAt: '2026-12-08T11:55:00Z',
+  },
+  centre: MOCK_CENTRE,
+};
+
+describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
-  it('displays backend health UP and switches between Admin and Tutor modes', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+  it('shows backend connectivity UP and offline fallback on AuthPortal', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
-        status: 'UP',
-        service: 'tutorflow-backend',
-        profile: 'dev',
-        utcTimestamp: '2026-12-07T13:15:00Z',
-      }),
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          status: 'UP',
+          service: 'tutorflow-backend',
+          profile: 'dev',
+          utcTimestamp: '2026-12-08T12:00:00Z',
+        }),
     } as Response);
 
-    render(<App />);
-
-    expect(screen.getByText('ADMIN MODE • Centre-Wide')).toBeInTheDocument();
-    expect(document.documentElement.getAttribute('data-mode')).toBe('admin');
+    const { unmount } = render(<App />);
 
     await waitFor(() => {
       expect(screen.getByText('API UP')).toBeInTheDocument();
     });
+    expect(screen.getByText('Sign in to your centre')).toBeInTheDocument();
+    unmount();
 
-    fireEvent.click(screen.getByRole('button', { name: /Tutor Mode/i }));
-
-    expect(screen.getByText('TUTOR MODE • Assigned Only')).toBeInTheDocument();
-    expect(document.documentElement.getAttribute('data-mode')).toBe('tutor');
-  });
-
-  it('shows clear offline state when backend is unavailable', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Connection refused'));
-
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('Connection refused'));
     render(<App />);
-
     await waitFor(() => {
       expect(screen.getByText('Offline')).toBeInTheDocument();
     });
     expect(screen.getByText('Connection refused')).toBeInTheDocument();
+  });
+
+  it('registers centre, activates owner account, logs in, toggles Admin/Tutor modes, and opens Centre Settings', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (url.endsWith('/api/v1/system/health')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'UP',
+              service: 'tutorflow-backend',
+              profile: 'dev',
+              utcTimestamp: '2026-12-08T12:00:00Z',
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/auth/register-centre')) {
+        return {
+          ok: true,
+          status: 201,
+          text: async () =>
+            JSON.stringify({
+              tenantId: MOCK_CENTRE.id,
+              tenantCode: 'apex-academy',
+              centreName: 'Apex Science Academy',
+              timezone: 'Asia/Kolkata',
+              ownerUserId: MOCK_SESSION.user.id,
+              email: 'meera@apex.in',
+              accountStatus: 'PENDING_ACTIVATION',
+              activationRequired: true,
+              devActivationToken: 'dev-act-token-123',
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/auth/activate')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              activated: true,
+              email: 'meera@apex.in',
+              tenantCode: 'apex-academy',
+              centreName: 'Apex Science Academy',
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/auth/login')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_SESSION),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/auth/sessions')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify([
+              {
+                id: MOCK_SESSION.sessionId,
+                userAgent: 'Vitest Browser',
+                ipAddress: '127.0.0.1',
+                createdAt: '2026-12-08T12:00:00Z',
+                lastUsedAt: '2026-12-08T12:00:00Z',
+                expiresAt: '2026-12-15T12:00:00Z',
+                current: true,
+              },
+            ]),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/centre/members')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify([
+              {
+                userId: MOCK_SESSION.user.id,
+                email: 'meera@apex.in',
+                fullName: 'Meera Sharma',
+                phone: '+91 9876543210',
+                userStatus: 'ACTIVE',
+                membershipStatus: 'ACTIVE',
+                owner: true,
+                roles: ['CENTRE_ADMIN'],
+                joinedAt: '2026-12-08T10:00:00Z',
+              },
+            ]),
+        } as Response;
+      }
+
+      if (url.includes('/api/v1/centre/audit-logs')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [
+                {
+                  id: '44444444-4444-4444-4444-444444444444',
+                  actorUserId: MOCK_SESSION.user.id,
+                  action: 'LOGIN_SUCCEEDED',
+                  entityType: 'AUTH_SESSION',
+                  entityId: MOCK_SESSION.sessionId,
+                  correlationId: 'req-123',
+                  createdAt: '2026-12-08T12:00:00Z',
+                },
+              ],
+              page: 0,
+              size: 10,
+              totalElements: 1,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/auth/logout')) {
+        return { ok: true, status: 204, text: async () => '' } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in test: ${url}`);
+    });
+
+    render(<App />);
+
+    // 1. Register Centre
+    fireEvent.click(screen.getByRole('tab', { name: /Register Centre/i }));
+    fireEvent.change(screen.getByLabelText(/Centre Name/i), { target: { value: 'Apex Science Academy' } });
+    fireEvent.change(screen.getByLabelText(/Owner Full Name/i), { target: { value: 'Meera Sharma' } });
+    fireEvent.change(screen.getByLabelText(/Owner Email/i), { target: { value: 'meera@apex.in' } });
+    fireEvent.change(screen.getByLabelText(/Centre Phone/i), { target: { value: '+91 9876543210' } });
+    fireEvent.change(screen.getByLabelText(/Centre Address/i), { target: { value: '42 MG Road, Bengaluru' } });
+    fireEvent.change(screen.getByLabelText(/Password \(min 8 chars/i), { target: { value: 'SecretPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Centre Workspace/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Activate owner account/i)).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText(/Activation Token/i)).toHaveValue('dev-act-token-123');
+
+    // 2. Activate
+    fireEvent.click(screen.getByRole('button', { name: /Activate Account/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Account activated for Apex Science Academy/i)).toBeInTheDocument();
+    });
+
+    // 3. Login
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'SecretPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('ADMIN MODE • Centre-Wide')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Apex Science Academy • Asia/Kolkata')).toBeInTheDocument();
+
+    // 4. Mode switcher works inside authenticated shell
+    fireEvent.click(screen.getByRole('button', { name: /Tutor Mode/i }));
+    expect(screen.getByText('TUTOR MODE • Assigned Only')).toBeInTheDocument();
+    expect(document.documentElement.getAttribute('data-mode')).toBe('tutor');
+
+    fireEvent.click(screen.getByRole('button', { name: /Admin Mode/i }));
+    expect(screen.getByText('ADMIN MODE • Centre-Wide')).toBeInTheDocument();
+
+    // 5. Open Centre Settings & verify sessions + audit trail render
+    fireEvent.click(screen.getByRole('button', { name: /Centre Settings & Sessions/i }));
+    await waitFor(() => {
+      expect(screen.getByText('LOGIN_SUCCEEDED')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Active Sessions (1)')).toBeInTheDocument();
+
+    // 6. Sign out returns to AuthPortal
+    fireEvent.click(screen.getByRole('button', { name: /Sign Out$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Sign in to your centre')).toBeInTheDocument();
+    });
+  });
+
+  it('displays ProblemDetail error banner when login fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/v1/system/health')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'UP',
+              service: 'tutorflow-backend',
+              profile: 'dev',
+              utcTimestamp: '2026-12-08T12:00:00Z',
+            }),
+        } as Response;
+      }
+      return {
+        ok: false,
+        status: 401,
+        headers: new Headers({ 'X-Request-Id': 'corr-401' }),
+        json: async () => ({
+          status: 401,
+          errorCode: 'UNAUTHORIZED',
+          detail: 'Invalid email or password.',
+          correlationId: 'corr-401',
+        }),
+      } as Response;
+    });
+
+    render(<App />);
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'wrong@apex.in' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'Wrong1234' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Invalid email or password.');
+    });
   });
 });
