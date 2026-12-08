@@ -63,5 +63,7 @@
 - **Decision:** **COMPLETE** — All Sprint 4 tasks, edge cases, Milestone 2 capabilities, and Definition of Done checks verified.
 
 - **Checkpoint:**
+  - **Implementation Commit Hash:** `dd58906`
+  - **Commit Message:** `feat(sprint-4): implement Admin & Tutor modes, live 9-group permission overrides, assigned scoping, dashboards, and tutor lifecycle`
   - **Branch:** `feat/sprint-4-admin-tutor-modes` -> `develop` -> `main`
   - **Documentation Location:** `docs/audits/SPRINT_4_AUDIT.md`
