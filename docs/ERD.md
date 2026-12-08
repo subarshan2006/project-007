@@ -175,7 +175,69 @@ erDiagram
 - **`tenants` extensions:** `owner_name`, `contact_email`, `phone`, `address`, `normalized_name`, `normalized_phone`, plus case-insensitive unique index `uq_tenants_code_lower` and partial unique index `uq_tenants_name_phone` to prevent accidental duplicate centre registrations.
 - **`users` uniqueness hardening:** case-insensitive unique index `uq_users_email_lower` on `LOWER(email)`.
 
-## 3. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 3. Sprint 2 Student & Guardian Schema (`V4__sprint2_student_guardian_schema.sql`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ students : "isolates"
+    tenants ||--o{ guardians : "isolates"
+    students ||--o{ student_guardians : "linked via"
+    guardians ||--o{ student_guardians : "linked via"
+
+    students {
+        uuid id PK
+        uuid tenant_id FK
+        varchar full_name
+        varchar admission_number
+        varchar school_name
+        varchar grade
+        jsonb subjects
+        date joining_date
+        date date_of_birth
+        varchar status
+        varchar notes
+        timestamptz deactivated_at
+        timestamptz archived_at
+        timestamptz rejoined_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    guardians {
+        uuid id PK
+        uuid tenant_id FK
+        varchar full_name
+        varchar primary_phone
+        varchar normalized_primary_phone
+        varchar secondary_phone
+        varchar email
+        boolean whatsapp_enabled
+        varchar whatsapp_number
+        varchar consent_status
+        timestamptz consent_updated_at
+        varchar consent_source
+        varchar preferred_language
+        varchar status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    student_guardians {
+        uuid id PK
+        uuid tenant_id FK
+        uuid student_id FK
+        uuid guardian_id FK
+        varchar relationship
+        boolean is_primary_contact
+        boolean receives_notifications
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+- **Tenant-Scoped Integrity:** `UNIQUE (tenant_id, admission_number)` + `uq_students_tenant_admission_lower`, `UNIQUE (tenant_id, normalized_primary_phone)`, `UNIQUE (tenant_id, student_id, guardian_id)`, and composite foreign keys `(tenant_id, student_id)` and `(tenant_id, guardian_id)` preventing cross-tenant joins at the database layer.
+
+## 4. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
@@ -191,13 +253,14 @@ erDiagram
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 4. Flyway Migration & Rollback Considerations
+## 5. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 1 (`V3`) in non-production environments, clean rollback drops `auth_tokens`, `auth_sessions`, `uq_users_email_lower`, `uq_tenants_name_phone`, `uq_tenants_code_lower`, and the added `tenants` columns before rolling back `V2`/`V1`.
-  5. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).
+  4. For Sprint 2 (`V4`) in non-production environments, clean rollback drops `student_guardians`, `guardians`, and `students` in reverse FK order.
+  5. For Sprint 1 (`V3`) in non-production environments, clean rollback drops `auth_tokens`, `auth_sessions`, `uq_users_email_lower`, `uq_tenants_name_phone`, `uq_tenants_code_lower`, and the added `tenants` columns before rolling back `V2`/`V1`.
+  6. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).
 

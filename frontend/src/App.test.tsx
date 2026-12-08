@@ -302,4 +302,212 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Invalid email or password.');
     });
   });
+
+  it('supports Students & Guardians directory, consolidated profile tabs, archive, and rejoin flows', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+    let currentStatus = 'ACTIVE';
+
+    const buildStudent = () => ({
+      id: '55555555-5555-5555-5555-555555555555',
+      fullName: 'Aarav Patel',
+      admissionNumber: 'ADM-2026-001',
+      schoolName: 'National Public School',
+      grade: 'Grade 10',
+      subjects: ['Mathematics', 'Physics'],
+      joiningDate: '2026-12-01',
+      dateOfBirth: '2011-05-10',
+      status: currentStatus,
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-08T10:00:00Z',
+      guardians: [
+        {
+          guardianId: '66666666-6666-6666-6666-666666666666',
+          fullName: 'Priya Patel',
+          relationship: 'MOTHER',
+          primaryPhone: '+919876543210',
+          whatsappEnabled: true,
+          consentStatus: 'OPTED_IN',
+          consentUpdatedAt: '2026-12-01T10:00:00Z',
+          consentSource: 'ADMISSION_FORM',
+          primaryContact: true,
+          receivesNotifications: true,
+          totalLinkedStudents: 2,
+        },
+      ],
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              user: MOCK_SESSION.user,
+              centre: MOCK_CENTRE,
+              sessionId: MOCK_SESSION.sessionId,
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/system/health')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'UP',
+              service: 'tutorflow-backend',
+              profile: 'dev',
+              utcTimestamp: '2026-12-08T12:00:00Z',
+            }),
+        } as Response;
+      }
+
+      if (url.includes('/api/v1/students?') && !url.includes('/profile')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [buildStudent()],
+              page: 0,
+              size: 50,
+              totalElements: 1,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+
+      if (url.includes('/api/v1/guardians?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [
+                {
+                  id: '66666666-6666-6666-6666-666666666666',
+                  fullName: 'Priya Patel',
+                  primaryPhone: '+919876543210',
+                  whatsappEnabled: true,
+                  consentStatus: 'OPTED_IN',
+                  preferredLanguage: 'en',
+                  status: 'ACTIVE',
+                  createdAt: '2026-12-01T10:00:00Z',
+                  updatedAt: '2026-12-01T10:00:00Z',
+                  students: [
+                    {
+                      studentId: '55555555-5555-5555-5555-555555555555',
+                      fullName: 'Aarav Patel',
+                      admissionNumber: 'ADM-2026-001',
+                      grade: 'Grade 10',
+                      status: currentStatus,
+                      relationship: 'MOTHER',
+                      primaryContact: true,
+                      receivesNotifications: true,
+                    },
+                  ],
+                },
+              ],
+              page: 0,
+              size: 50,
+              totalElements: 1,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/students/55555555-5555-5555-5555-555555555555/profile')) {
+        const student = buildStudent();
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              student,
+              guardians: student.guardians,
+              lifecycleHistory: [
+                {
+                  id: '77777777-7777-7777-7777-777777777777',
+                  action: currentStatus === 'ARCHIVED' ? 'STUDENT_ARCHIVED' : 'STUDENT_CREATED',
+                  entityType: 'STUDENT',
+                  entityId: student.id,
+                  createdAt: '2026-12-08T12:00:00Z',
+                },
+              ],
+              batches: { sprintTarget: 'Sprint 3', items: [] },
+              attendance: {
+                sprintTarget: 'Sprint 5',
+                totalSessions: 0,
+                presentCount: 0,
+                absentCount: 0,
+                lateCount: 0,
+                leaveCount: 0,
+                records: [],
+              },
+              fees: {
+                sprintTarget: 'Sprint 7',
+                currencyCode: 'INR',
+                totalBilled: 0,
+                totalPaid: 0,
+                outstandingBalance: 0,
+                invoices: [],
+              },
+              academics: { sprintTarget: 'Sprint 9', testsCount: 0, results: [], remarks: [] },
+              communications: { sprintTarget: 'Sprint 6', notificationsCount: 0, messages: [] },
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/archive')) {
+        currentStatus = 'ARCHIVED';
+        return { ok: true, status: 200, text: async () => JSON.stringify(buildStudent()) } as Response;
+      }
+
+      if (url.endsWith('/rejoin')) {
+        currentStatus = 'ACTIVE';
+        return { ok: true, status: 200, text: async () => JSON.stringify(buildStudent()) } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 2 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Students & Guardians/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Students & Guardians/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Aarav Patel')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /View Profile/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Siblings Linked (2)')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Fees & Payments/i }));
+    expect(screen.getByText(/Fee & Payment History/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Archive$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Rejoin Student/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Rejoin Student/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Archive$/i })).toBeInTheDocument();
+    });
+  });
 });
