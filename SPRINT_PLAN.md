@@ -74,7 +74,7 @@
 | **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[x] Complete` | [SPRINT_6_AUDIT.md](./docs/audits/SPRINT_6_AUDIT.md) |
 | **7** | Fee & payment management | 2 weeks | Financial tracking | `[x] Complete` | [SPRINT_7_AUDIT.md](./docs/audits/SPRINT_7_AUDIT.md) |
 | **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[x] Complete` | [SPRINT_8_AUDIT.md](./docs/audits/SPRINT_8_AUDIT.md) |
-| **9** | Academic & advanced features | 2 weeks | Expanded management | `[ ] Not Started` | `Pending` |
+| **9** | Academic & advanced features | 2 weeks | Expanded management | `[x] Complete` | [SPRINT_9_AUDIT.md](./docs/audits/SPRINT_9_AUDIT.md) |
 | **10** | Security, audit & production release | 3 weeks | Production candidate | `[ ] Not Started` | `Pending` |
 
 ---
@@ -310,24 +310,24 @@
 **Duration:** 2 weeks | **Focus:** Add academic progress, announcements, reminders, multiple-tutor administration, and carefully bounded AI assistance.
 
 #### Implementation Tasks
-- [ ] Create tests with subject, date, maximum marks, and grading rules; record and revise results with edit history.
-- [ ] Generate academic summaries and student progress comparisons.
-- [ ] Add tutor remarks and approval controls for parent-facing summaries.
-- [ ] Create batch-specific and centre-wide announcements with recipient selection and delivery tracking.
-- [ ] Schedule reminders for tests, pending attendance, classes, and unresolved fees.
-- [ ] Manage multiple tutors, assignments, permissions, and reassignment workflows.
-- [ ] Add AI-assisted summaries/trend flags grounded strictly in stored records; **clearly mark AI drafts and require tutor human approval before parent delivery**.
+- [x] Create tests with subject, date, maximum marks, and grading rules; record and revise results with edit history.
+- [x] Generate academic summaries and student progress comparisons.
+- [x] Add tutor remarks and approval controls for parent-facing summaries.
+- [x] Create batch-specific and centre-wide announcements with recipient selection and delivery tracking.
+- [x] Schedule reminders for tests, pending attendance, classes, and unresolved fees.
+- [x] Manage multiple tutors, assignments, permissions, and reassignment workflows.
+- [x] Add AI-assisted summaries/trend flags grounded strictly in stored records; **clearly mark AI drafts and require tutor human approval before parent delivery**.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Missed/cancelled test; marks exceed maximum; marks edited after publication; subject changes; tutor leaves.
-- [ ] Announcement targets inactive students; parent opts out; duplicate scheduled announcement.
-- [ ] AI has insufficient data; inaccurate AI summary; prevention of unreviewed AI text sent externally.
+- [x] Missed/cancelled test; marks exceed maximum; marks edited after publication; subject changes; tutor leaves.
+- [x] Announcement targets inactive students; parent opts out; duplicate scheduled announcement.
+- [x] AI has insufficient data; inaccurate AI summary; prevention of unreviewed AI text sent externally.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Academic records/reports work; announcements respect consent and recipient scope; tutor assignments auditable; AI output visually marked (`AI Draft • Review Required`) and blocked from external delivery without human approval.
 - **Deliverables:** Academic module; announcements; advanced reminders; tutor administration; constrained AI assistant.
 
-> **Milestone 6 (After Sprint 9):** Academic tracking, multiple tutors, advanced reminders, AI assistance.
+> **Milestone 6 (After Sprint 9):** ✅ Completed — Academic tracking, multiple tutors, advanced reminders, AI assistance.
 
 ---
 

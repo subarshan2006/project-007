@@ -339,7 +339,30 @@ erDiagram
   - `report_jobs` (`id`, `tenant_id`, `requested_by_user_id`, `report_type` (`DAILY_ATTENDANCE`, `MONTHLY_ATTENDANCE`, `FINANCE`, `CENTRE_ADMIN`, `STUDENT_REPORT`), `export_format` (`PDF`, `XLSX`, `CSV`), `scope` (`ALL`, `ASSIGNED`), `parameters` JSONB, `snapshot_payload` JSONB frozen synchronously before async file rendering to eliminate mid-export edit tearing, `status` (`QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`), `error_message`, `row_count`, `started_at`, `completed_at`, `CONSTRAINT uq_report_jobs_tenant_id UNIQUE (tenant_id, id)`).
   - `generated_reports` (`id`, `tenant_id`, `report_job_id`, `report_type`, `export_format`, `file_name`, `content_type`, `byte_size`, `checksum_sha256`, `content_bytes` BYTEA, composite `(tenant_id, report_job_id)` FK referencing `report_jobs(tenant_id, id)`).
 
-## 10. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 10. Sprint 9 Academics, Guardrailed AI, Announcements & Scheduled Reminders Schema (`V11`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ subjects : "defines"
+    batches ||--o{ tests : "evaluates"
+    subjects ||--o{ tests : "categorizes"
+    tests ||--o{ test_results : "scores"
+    test_results ||--o{ test_result_revisions : "audits edits"
+    students ||--o{ tutor_remarks : "receives"
+    tenants ||--o{ announcements : "schedules"
+    announcements ||--o{ announcement_recipients : "audits delivery"
+    tenants ||--o{ scheduled_reminders : "tracks"
+```
+
+- **Tables Added (`V11`):**
+  - `subjects` (`id`, `tenant_id`, `code`, `name`, `active`, `UNIQUE (tenant_id, LOWER(name))`, `CONSTRAINT uq_subjects_tenant_id UNIQUE (tenant_id, id)`).
+  - `tests` (`id`, `tenant_id`, `batch_id`, `subject_id`, `subject_name`, `title`, `test_date`, `max_marks`, `passing_marks`, `grading_policy` (`PERCENTAGE`, `PASS_FAIL`, `GRADE_BANDS`), `status` (`DRAFT`, `PUBLISHED`, `CANCELLED`), `assigned_tutor_id`, `@Version`, composite tenant FKs to `batches` & `subjects`).
+  - `test_results` & append-only `test_result_revisions` (`APPEARED`, `ABSENT`, `EXEMPT`, derived `percentage`, `grade_label`, `passed`, `revision_count`, `revision_reason`).
+  - `tutor_remarks` (`ai_generated`, `ai_insufficient_data`, `ai_data_points_count`, `ai_trend_flag`, `approval_status` (`DRAFT`, `PENDING_REVIEW`, `APPROVED`, `REJECTED`), `approved_by_user_id`, `parent_visible`, `delivered_at`).
+  - `announcements` & `announcement_recipients` (`CENTRE_WIDE`, `BATCH`, `CUSTOM_STUDENTS`, partial `uq_announcements_tenant_idemp`, per-student `SENT` / `SKIPPED_INACTIVE` / `SKIPPED_OPT_OUT` / `QUEUED` / `FAILED`).
+  - `scheduled_reminders` (`TEST`, `PENDING_ATTENDANCE`, `CLASS`, `UNRESOLVED_FEES`, `UNIQUE (tenant_id, idempotency_key)`).
+
+## 11. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
@@ -353,16 +376,17 @@ erDiagram
 | Notifications | 6 | `notification_templates`, `notifications`, `notification_attempts`, `webhook_events` |
 | Fees & Payments | 7 | `fee_structures`, `student_fee_discounts`, `fee_invoices`, `invoice_items`, `payments`, `payment_allocations`, `payment_adjustments`, `fee_reminders` |
 | Reports | 8 | `report_jobs`, `generated_reports` |
-| Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
+| Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `test_result_revisions`, `tutor_remarks`, `announcements`, `announcement_recipients`, `scheduled_reminders` |
 
-## 11. Flyway Migration & Rollback Considerations
+## 12. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 8 (`V10`) in non-production environments, clean rollback drops `generated_reports` and `report_jobs` in reverse FK order.
+  4. For Sprint 9 (`V11`) in non-production environments, clean rollback drops `scheduled_reminders`, `announcement_recipients`, `announcements`, `tutor_remarks`, `test_result_revisions`, `test_results`, `tests`, and `subjects` in reverse FK order.
+  5. For Sprint 8 (`V10`) in non-production environments, clean rollback drops `generated_reports` and `report_jobs` in reverse FK order.
   5. For Sprint 7 (`V9`) in non-production environments, clean rollback drops `fee_reminders`, `payment_adjustments`, `payment_allocations`, `payments`, `invoice_items`, `fee_invoices`, `student_fee_discounts`, and `fee_structures` in reverse FK order.
   5. For Sprint 6 (`V8`) in non-production environments, clean rollback drops `webhook_events`, `notification_attempts`, `notifications`, and `notification_templates` in reverse FK order.
   5. For Sprint 3 (`V5`) in non-production environments, clean rollback drops `class_sessions`, `holidays`, `class_schedules`, `batch_students`, `tutor_batch_assignments`, `batches`, and `tutor_profiles` in reverse FK order.

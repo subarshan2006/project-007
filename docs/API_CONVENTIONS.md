@@ -141,4 +141,17 @@ List endpoints return `PageResponse<T>`:
   - `POST /api/v1/reports/jobs` (`202 ACCEPTED`) — captures the tabular snapshot transactionally before triggering background rendering (`@Async`) so concurrent edits never cause mid-export tearing; persists artifact SHA-256 & bytes in `generated_reports`.
   - `GET /api/v1/reports/jobs`, `GET /api/v1/reports/jobs/{jobId}`, `GET /api/v1/reports/jobs/{jobId}/download` — poll job lifecycle (`QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`) and download binary attachment within strict tenant + role scope.
 
+## 14. Sprint 9 Academics, Guardrailed AI, Announcements & Scheduled Reminders Contract
+- **Subjects, Tests, Mark Revisions & Analytics (`/api/v1/academics/*`):**
+  - `GET /api/v1/academics/subjects`, `POST /api/v1/academics/subjects` (`ACADEMICS_MANAGE`) — manage centre subjects with case-insensitive uniqueness.
+  - `GET /api/v1/academics/tests`, `POST /api/v1/academics/tests`, `PATCH /api/v1/academics/tests/{testId}`, `POST /api/v1/academics/tests/{testId}/cancel` — manage tests (`PERCENTAGE`, `PASS_FAIL`, `GRADE_BANDS`), change subjects cleanly, cancel assessments (`409` blocks subsequent mark entry), and automatically reassign open tests when a tutor departs.
+  - `GET /api/v1/academics/tests/{testId}/results`, `PUT /api/v1/academics/tests/{testId}/results`, `GET /api/v1/academics/tests/{testId}/revisions` — record `APPEARED` / `ABSENT` / `EXEMPT` scores (validating `0 <= marks <= maxMarks`) and enforce mandatory `revisionReason` + immutable `test_result_revisions` rows on post-publish edits.
+  - `GET /api/v1/academics/analytics?batchId=&studentId=` — cohort and student progress summaries uniting stored test percentages with 90-day attendance rates.
+- **Tutor Remarks & Bounded AI Draft Gate (`/api/v1/academics/remarks*`):**
+  - `POST /api/v1/academics/remarks/ai-draft` — generates strictly data-grounded AI summaries tagged `AI Draft • Review Required` (`PENDING_REVIEW`, `parentVisible = false`), flagging `aiInsufficientData = true` when `< 2` stored records exist.
+  - `POST /api/v1/academics/remarks/{remarkId}/review` (`ACADEMICS_APPROVE_AI` enforced for AI drafts) — human approval/rejection workflow; `POST /api/v1/academics/remarks/{remarkId}/send-parent` blocks unapproved AI drafts (`409 CONFLICT`) and dispatches approved updates respecting active student + guardian opt-in rules.
+- **Announcements & Multi-Category Scheduled Reminders (`/api/v1/announcements*`):**
+  - `GET /api/v1/announcements`, `POST /api/v1/announcements` — dispatch `CENTRE_WIDE` (`CENTRE_MANAGE` / `BATCH_VIEW_ALL` / `REPORTS_VIEW_ALL` required; `403` for tutors), `BATCH`, or `CUSTOM_STUDENTS` announcements with duplicate `idempotencyKey` protection (`409` on altered payload) and per-student recipient audit (`SENT`, `SKIPPED_INACTIVE`, `SKIPPED_OPT_OUT`).
+  - `GET /api/v1/announcements/reminders`, `POST /api/v1/announcements/reminders/evaluate` — evaluate and idempotently trigger reminders across upcoming tests, pending attendance, upcoming classes, and unresolved fee invoices.
+
 

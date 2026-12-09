@@ -69,7 +69,13 @@ export const ADMIN_NAV: NavItem[] = [
     sprint: 'S8',
     requiredAnyPermission: ['REPORTS_VIEW_ALL', 'REPORTS_VIEW_ASSIGNED'],
   },
-  { id: 'academics', label: 'Academics & AI', icon: BookOpen, sprint: 'S9' },
+  {
+    id: 'academics',
+    label: 'Academics & AI',
+    icon: BookOpen,
+    sprint: 'S9',
+    requiredAnyPermission: ['ACADEMICS_MANAGE', 'ACADEMICS_APPROVE_AI', 'BATCH_VIEW_ALL', 'BATCH_VIEW_ASSIGNED'],
+  },
   {
     id: 'settings',
     label: 'Centre Settings',
@@ -103,7 +109,13 @@ export const TUTOR_NAV: NavItem[] = [
     sprint: 'S7',
     requiredAnyPermission: ['FEES_VIEW_ALL', 'FEES_MANAGE', 'PAYMENT_RECORD', 'PAYMENT_ADJUST'],
   },
-  { id: 'academics', label: 'Tests & Remarks', icon: BookOpen, sprint: 'S9' },
+  {
+    id: 'academics',
+    label: 'Tests & Remarks',
+    icon: BookOpen,
+    sprint: 'S9',
+    requiredAnyPermission: ['ACADEMICS_MANAGE', 'ACADEMICS_APPROVE_AI', 'BATCH_VIEW_ASSIGNED', 'BATCH_VIEW_ALL'],
+  },
   {
     id: 'reports',
     label: 'Batch Reports',

@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
+import com.tutorflow.academic.service.AcademicService;
 import com.tutorflow.audit.service.AuditRecorder;
 import com.tutorflow.batch.domain.BatchStatus;
 import com.tutorflow.batch.domain.TutorStatus;
@@ -41,6 +42,7 @@ public class DashboardService {
     private final TimetableService timetableService;
     private final FeeBillingService feeBillingService;
     private final NotificationService notificationService;
+    private final AcademicService academicService;
     private final AuditRecorder auditRecorder;
     private final Clock clock;
 
@@ -52,6 +54,7 @@ public class DashboardService {
             TimetableService timetableService,
             FeeBillingService feeBillingService,
             NotificationService notificationService,
+            AcademicService academicService,
             AuditRecorder auditRecorder,
             Clock clock
     ) {
@@ -62,6 +65,7 @@ public class DashboardService {
         this.timetableService = timetableService;
         this.feeBillingService = feeBillingService;
         this.notificationService = notificationService;
+        this.academicService = academicService;
         this.auditRecorder = auditRecorder;
         this.clock = clock;
     }
@@ -219,9 +223,19 @@ public class DashboardService {
                 upcomingClasses,
                 new TutorHooks(
                         new AttendanceHook("Sprint 5", pendingAttendanceSessions.size(), todayClasses.size(), true),
-                        new AcademicHook("Sprint 9", 0, 0, false),
+                        liveAcademicHook(tenantId),
                         new NotificationHook("Sprint 6", 0, false)
                 )
+        );
+    }
+
+    private AcademicHook liveAcademicHook(UUID tenantId) {
+        AcademicService.AcademicDashboardSummary summary = academicService.computeDashboardSummary(tenantId);
+        return new AcademicHook(
+                "Sprint 9",
+                summary.publishedTestsCount(),
+                summary.pendingAiReviewsCount(),
+                true
         );
     }
 

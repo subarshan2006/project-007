@@ -677,6 +677,60 @@ public class NotificationService implements StudentCommunicationTabPort {
                 dueDate != null ? dueDate.toString() : "",
                 centre.name()
         );
+        return dispatchTemplateNow(
+                tenantId, studentId, guardianRes, template,
+                EVENT_FEE_REMINDER + "_" + reminderType, params
+        );
+    }
+
+    @Transactional
+    public FeeReminderDispatchOutcome sendDirectStudentWhatsApp(
+            UUID tenantId,
+            UUID studentId,
+            String eventType,
+            String templateCode,
+            String templateName,
+            String bodyTemplate,
+            List<String> params
+    ) {
+        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
+        if (centre == null || !centre.whatsappEnabled()) {
+            return new FeeReminderDispatchOutcome(
+                    false, false, null, null, "WHATSAPP_DISABLED",
+                    "WhatsApp notifications are disabled in Centre Settings."
+            );
+        }
+
+        ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, studentId);
+        if (!guardianRes.eligible()) {
+            return new FeeReminderDispatchOutcome(
+                    false, false, null, guardianRes.guardianId(),
+                    guardianRes.failureCode(), guardianRes.failureReason()
+            );
+        }
+
+        NotificationTemplate template = ensureApprovedSystemTemplate(
+                tenantId, eventType, templateCode, templateName, bodyTemplate
+        );
+        if (template.getApprovalStatus() != TemplateApprovalStatus.APPROVED) {
+            return new FeeReminderDispatchOutcome(
+                    false, false, null, guardianRes.guardianId(),
+                    "UNAPPROVED_TEMPLATE",
+                    "Notification template '" + template.getCode() + "' is not APPROVED."
+            );
+        }
+
+        return dispatchTemplateNow(tenantId, studentId, guardianRes, template, eventType, params);
+    }
+
+    private FeeReminderDispatchOutcome dispatchTemplateNow(
+            UUID tenantId,
+            UUID studentId,
+            ResolvedGuardianResult guardianRes,
+            NotificationTemplate template,
+            String fullEventType,
+            List<String> params
+    ) {
         String rendered = renderBody(template.getBodyTemplate(), params);
         Instant now = clock.instant();
 
@@ -686,7 +740,7 @@ public class NotificationService implements StudentCommunicationTabPort {
         n.setStudentId(studentId);
         n.setGuardianId(guardianRes.guardianId());
         n.setChannel("WHATSAPP");
-        n.setEventType(EVENT_FEE_REMINDER + "_" + reminderType);
+        n.setEventType(fullEventType);
         n.setRecipientPhone(guardianRes.phone());
         n.setTemplateName(template.getProviderTemplateName());
         n.setLanguageCode(template.getLanguageCode());
@@ -735,19 +789,35 @@ public class NotificationService implements StudentCommunicationTabPort {
     }
 
     private NotificationTemplate ensureFeeReminderTemplate(UUID tenantId) {
+        return ensureApprovedSystemTemplate(
+                tenantId,
+                EVENT_FEE_REMINDER,
+                DEFAULT_FEE_TEMPLATE_CODE,
+                "Fee Due & Overdue Reminder",
+                "Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}})."
+        );
+    }
+
+    private NotificationTemplate ensureApprovedSystemTemplate(
+            UUID tenantId,
+            String eventType,
+            String code,
+            String name,
+            String bodyTemplate
+    ) {
         return templateRepository
                 .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
-                        tenantId, EVENT_FEE_REMINDER, "en"
+                        tenantId, eventType, "en"
                 )
                 .orElseGet(() -> {
                     NotificationTemplate t = new NotificationTemplate();
                     t.setTenantId(tenantId);
-                    t.setCode(DEFAULT_FEE_TEMPLATE_CODE);
-                    t.setName("Fee Due & Overdue Reminder");
-                    t.setProviderTemplateName("tutorflow_fee_reminder");
+                    t.setCode(code);
+                    t.setName(name);
+                    t.setProviderTemplateName("tutorflow_" + code.toLowerCase(Locale.ROOT));
                     t.setLanguageCode("en");
-                    t.setEventType(EVENT_FEE_REMINDER);
-                    t.setBodyTemplate("Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}}).");
+                    t.setEventType(eventType);
+                    t.setBodyTemplate(bodyTemplate);
                     t.setApprovalStatus(TemplateApprovalStatus.APPROVED);
                     t.setActive(true);
                     return templateRepository.saveAndFlush(t);
