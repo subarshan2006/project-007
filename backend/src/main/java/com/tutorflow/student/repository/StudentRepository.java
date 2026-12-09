@@ -1,5 +1,6 @@
 package com.tutorflow.student.repository;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -16,6 +17,12 @@ public interface StudentRepository extends JpaRepository<Student, UUID>, JpaSpec
     Optional<Student> findByIdAndTenantId(UUID id, UUID tenantId);
 
     List<Student> findByTenantIdAndIdIn(UUID tenantId, Collection<UUID> ids);
+
+    List<Student> findByTenantIdAndStatusAndJoiningDateLessThanEqualOrderByFullNameAsc(
+            UUID tenantId,
+            StudentStatus status,
+            LocalDate periodEnd
+    );
 
     long countByTenantId(UUID tenantId);
 

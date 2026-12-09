@@ -1,9 +1,12 @@
 package com.tutorflow.notification.service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
@@ -78,7 +81,9 @@ public class NotificationService implements StudentCommunicationTabPort {
 
     public static final String EVENT_ABSENT_FINALIZED = "ATTENDANCE_ABSENT_FINALIZED";
     public static final String EVENT_ABSENT_SUPERSEDED = "ATTENDANCE_ABSENT_SUPERSEDED";
+    public static final String EVENT_FEE_REMINDER = "FEE_REMINDER";
     private static final String DEFAULT_TEMPLATE_CODE = "ABSENT_ALERT_V1";
+    private static final String DEFAULT_FEE_TEMPLATE_CODE = "FEE_REMINDER_V1";
     private static final String PROVIDER_NAME = "WHATSAPP_CLOUD_API";
 
     private final NotificationTemplateRepository templateRepository;
@@ -621,6 +626,142 @@ public class NotificationService implements StudentCommunicationTabPort {
                 .count();
 
         return new StudentDtos.CommunicationTabSection("Sprint 6", (int) sentOrBeyond, items);
+    }
+
+    // --- Sprint 7 Fee Reminder Dispatch Hook ---
+
+    @Transactional
+    public FeeReminderDispatchOutcome sendFeeReminderNotification(
+            UUID tenantId,
+            UUID studentId,
+            String reminderType,
+            String invoiceNumber,
+            BigDecimal amountDue,
+            String currencyCode,
+            LocalDate dueDate
+    ) {
+        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
+        if (centre == null || !centre.whatsappEnabled()) {
+            return new FeeReminderDispatchOutcome(
+                    false, false, null, null, "WHATSAPP_DISABLED",
+                    "WhatsApp notifications are disabled in Centre Settings."
+            );
+        }
+
+        ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, studentId);
+        if (!guardianRes.eligible()) {
+            return new FeeReminderDispatchOutcome(
+                    false, false, null, guardianRes.guardianId(),
+                    guardianRes.failureCode(), guardianRes.failureReason()
+            );
+        }
+
+        NotificationTemplate template = ensureFeeReminderTemplate(tenantId);
+        if (template.getApprovalStatus() != TemplateApprovalStatus.APPROVED) {
+            return new FeeReminderDispatchOutcome(
+                    false, false, null, guardianRes.guardianId(),
+                    "UNAPPROVED_TEMPLATE",
+                    "Fee reminder template '" + template.getCode() + "' is not APPROVED."
+            );
+        }
+
+        StudentDtos.StudentBrief studentBrief = studentService
+                .findStudentBriefsForTenant(tenantId, List.of(studentId))
+                .get(studentId);
+        String studentName = studentBrief != null ? studentBrief.fullName() : "Student";
+        List<String> params = List.of(
+                studentName,
+                invoiceNumber,
+                currencyCode,
+                amountDue.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                dueDate != null ? dueDate.toString() : "",
+                centre.name()
+        );
+        String rendered = renderBody(template.getBodyTemplate(), params);
+        Instant now = clock.instant();
+
+        Notification n = new Notification();
+        n.setTenantId(tenantId);
+        n.setTemplateId(template.getId());
+        n.setStudentId(studentId);
+        n.setGuardianId(guardianRes.guardianId());
+        n.setChannel("WHATSAPP");
+        n.setEventType(EVENT_FEE_REMINDER + "_" + reminderType);
+        n.setRecipientPhone(guardianRes.phone());
+        n.setTemplateName(template.getProviderTemplateName());
+        n.setLanguageCode(template.getLanguageCode());
+        n.setTemplateParams(params);
+        n.setRenderedMessage(rendered);
+        n.setStatus(NotificationStatus.QUEUED);
+        n.setMaxRetries(properties.resolvedMaxRetries());
+        n.setNextAttemptAt(now);
+        Notification saved = notificationRepository.saveAndFlush(n);
+
+        WhatsAppGateway.SendResult result = whatsAppGateway.sendTemplate(new WhatsAppGateway.SendTemplateCommand(
+                tenantId, saved.getId(), saved.getRecipientPhone(),
+                saved.getTemplateName(), saved.getLanguageCode(), params
+        ));
+
+        NotificationAttempt attempt = new NotificationAttempt();
+        attempt.setTenantId(tenantId);
+        attempt.setNotificationId(saved.getId());
+        attempt.setAttemptNumber(1);
+        attempt.setProviderName(PROVIDER_NAME);
+        attempt.setHttpStatus(result.httpStatus());
+        attempt.setProviderMessageId(result.providerMessageId());
+        attempt.setErrorCode(result.errorCode());
+        attempt.setErrorMessage(result.errorMessage());
+        attempt.setAttemptedAt(now);
+
+        if (result.accepted()) {
+            attempt.setOutcome(AttemptOutcome.ACCEPTED);
+            attemptRepository.save(attempt);
+            saved.setStatus(NotificationStatus.SENT);
+            saved.setProviderMessageId(result.providerMessageId());
+            saved.setSentAt(now);
+            notificationRepository.save(saved);
+            return new FeeReminderDispatchOutcome(true, true, saved.getId(), guardianRes.guardianId(), null, null);
+        }
+
+        attempt.setOutcome(result.retryable() ? AttemptOutcome.TRANSIENT_FAILURE : AttemptOutcome.PERMANENT_FAILURE);
+        attemptRepository.save(attempt);
+        saved.setStatus(NotificationStatus.FAILED);
+        saved.setFailureCode(result.errorCode() != null ? result.errorCode() : "PROVIDER_REJECTED");
+        saved.setFailureReason(result.errorMessage());
+        notificationRepository.save(saved);
+        return new FeeReminderDispatchOutcome(
+                true, false, saved.getId(), guardianRes.guardianId(), saved.getFailureCode(), saved.getFailureReason()
+        );
+    }
+
+    private NotificationTemplate ensureFeeReminderTemplate(UUID tenantId) {
+        return templateRepository
+                .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
+                        tenantId, EVENT_FEE_REMINDER, "en"
+                )
+                .orElseGet(() -> {
+                    NotificationTemplate t = new NotificationTemplate();
+                    t.setTenantId(tenantId);
+                    t.setCode(DEFAULT_FEE_TEMPLATE_CODE);
+                    t.setName("Fee Due & Overdue Reminder");
+                    t.setProviderTemplateName("tutorflow_fee_reminder");
+                    t.setLanguageCode("en");
+                    t.setEventType(EVENT_FEE_REMINDER);
+                    t.setBodyTemplate("Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}}).");
+                    t.setApprovalStatus(TemplateApprovalStatus.APPROVED);
+                    t.setActive(true);
+                    return templateRepository.saveAndFlush(t);
+                });
+    }
+
+    public record FeeReminderDispatchOutcome(
+            boolean attempted,
+            boolean sent,
+            UUID notificationId,
+            UUID guardianId,
+            String failureCode,
+            String failureReason
+    ) {
     }
 
     // --- Private Helpers ---

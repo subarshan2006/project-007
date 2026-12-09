@@ -63,6 +63,7 @@ public class StudentService {
     private final ObjectProvider<StudentBatchTabPort> batchTabPortProvider;
     private final ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider;
     private final ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider;
+    private final ObjectProvider<StudentFeeTabPort> feeTabPortProvider;
     private final Clock clock;
 
     public StudentService(
@@ -76,6 +77,7 @@ public class StudentService {
             ObjectProvider<StudentBatchTabPort> batchTabPortProvider,
             ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider,
             ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider,
+            ObjectProvider<StudentFeeTabPort> feeTabPortProvider,
             Clock clock
     ) {
         this.studentRepository = studentRepository;
@@ -88,6 +90,7 @@ public class StudentService {
         this.batchTabPortProvider = batchTabPortProvider;
         this.attendanceTabPortProvider = attendanceTabPortProvider;
         this.communicationTabPortProvider = communicationTabPortProvider;
+        this.feeTabPortProvider = feeTabPortProvider;
         this.clock = clock;
     }
 
@@ -270,6 +273,17 @@ public class StudentService {
     public StudentDtos.StudentBrief requireStudentBrief(UUID studentId) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         return StudentDtos.StudentBrief.from(requireStudent(studentId, tenantId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<BillingStudentBrief> findActiveBillingStudentsForTenant(UUID tenantId, LocalDate periodEnd) {
+        return studentRepository
+                .findByTenantIdAndStatusAndJoiningDateLessThanEqualOrderByFullNameAsc(
+                        tenantId, StudentStatus.ACTIVE, periodEnd
+                )
+                .stream()
+                .map(s -> new BillingStudentBrief(s.getId(), s.getFullName(), s.getAdmissionNumber(), s.getJoiningDate()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -510,20 +524,25 @@ public class StudentService {
                 ? communicationTabPort.buildCommunicationTabForStudent(tenantId, studentId)
                 : new StudentDtos.CommunicationTabSection("Sprint 6", 0, List.of());
 
-        return new StudentDtos.StudentProfileResponse(
-                studentDto,
-                guardians,
-                lifecycleHistory,
-                new StudentDtos.BatchTabSection("Sprint 3", batchItems),
-                attendanceTab,
-                new StudentDtos.FeeTabSection(
+        StudentFeeTabPort feeTabPort = feeTabPortProvider != null ? feeTabPortProvider.getIfAvailable() : null;
+        StudentDtos.FeeTabSection feeTab = feeTabPort != null
+                ? feeTabPort.buildFeeTabForStudent(tenantId, studentId, centre.currencyCode())
+                : new StudentDtos.FeeTabSection(
                         "Sprint 7",
                         centre.currencyCode(),
                         BigDecimal.ZERO.setScale(2),
                         BigDecimal.ZERO.setScale(2),
                         BigDecimal.ZERO.setScale(2),
                         List.of()
-                ),
+                );
+
+        return new StudentDtos.StudentProfileResponse(
+                studentDto,
+                guardians,
+                lifecycleHistory,
+                new StudentDtos.BatchTabSection("Sprint 3", batchItems),
+                attendanceTab,
+                feeTab,
                 new StudentDtos.AcademicTabSection("Sprint 9", 0, List.of(), List.of()),
                 communicationTab
         );
@@ -661,6 +680,9 @@ public class StudentService {
         map.put("dateOfBirth", s.getDateOfBirth() != null ? s.getDateOfBirth().toString() : null);
         map.put("status", s.getStatus().name());
         return map;
+    }
+
+    public record BillingStudentBrief(UUID studentId, String fullName, String admissionNumber, LocalDate joiningDate) {
     }
 
     public record InitialGuardianAttachment(

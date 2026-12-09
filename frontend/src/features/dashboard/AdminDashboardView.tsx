@@ -285,7 +285,13 @@ export function AdminDashboardView({
               <div className="mt-1 text-lg font-bold text-[var(--tf-navy-900)]">
                 {dashboard?.hooks.fees.currencyCode ?? centre.currencyCode} {dashboard?.hooks.fees.overdueAmount ?? '0.00'}
               </div>
-              <div className="text-[11px] text-[var(--tf-text-muted)]">Sprint 7 Hook</div>
+              <button
+                type="button"
+                onClick={() => onNavigate('fees')}
+                className="text-[11px] font-semibold text-[var(--tf-blue-700)] hover:underline"
+              >
+                Open Fees Ledger
+              </button>
             </div>
 
             <div className="rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] p-3">
