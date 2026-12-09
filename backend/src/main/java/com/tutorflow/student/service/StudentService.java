@@ -64,6 +64,7 @@ public class StudentService {
     private final ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider;
     private final ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider;
     private final ObjectProvider<StudentFeeTabPort> feeTabPortProvider;
+    private final ObjectProvider<StudentAcademicTabPort> academicTabPortProvider;
     private final Clock clock;
 
     public StudentService(
@@ -78,6 +79,7 @@ public class StudentService {
             ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider,
             ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider,
             ObjectProvider<StudentFeeTabPort> feeTabPortProvider,
+            ObjectProvider<StudentAcademicTabPort> academicTabPortProvider,
             Clock clock
     ) {
         this.studentRepository = studentRepository;
@@ -91,6 +93,7 @@ public class StudentService {
         this.attendanceTabPortProvider = attendanceTabPortProvider;
         this.communicationTabPortProvider = communicationTabPortProvider;
         this.feeTabPortProvider = feeTabPortProvider;
+        this.academicTabPortProvider = academicTabPortProvider;
         this.clock = clock;
     }
 
@@ -546,6 +549,13 @@ public class StudentService {
                         List.of()
                 );
 
+        StudentAcademicTabPort academicTabPort = academicTabPortProvider != null
+                ? academicTabPortProvider.getIfAvailable()
+                : null;
+        StudentDtos.AcademicTabSection academicTab = academicTabPort != null
+                ? academicTabPort.buildAcademicTabForStudent(tenantId, studentId)
+                : new StudentDtos.AcademicTabSection("Sprint 9", 0, List.of(), List.of());
+
         return new StudentDtos.StudentProfileResponse(
                 studentDto,
                 guardians,
@@ -553,7 +563,7 @@ public class StudentService {
                 new StudentDtos.BatchTabSection("Sprint 3", batchItems),
                 attendanceTab,
                 feeTab,
-                new StudentDtos.AcademicTabSection("Sprint 9", 0, List.of(), List.of()),
+                academicTab,
                 communicationTab
         );
     }

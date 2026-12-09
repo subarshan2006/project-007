@@ -66,6 +66,7 @@ public class BatchService implements StudentBatchTabPort {
     private final AuditRecorder auditRecorder;
     private final ObjectProvider<ScheduleConflictChecker> conflictCheckerProvider;
     private final ObjectProvider<TutorSessionCleanupPort> sessionCleanupPortProvider;
+    private final ObjectProvider<TutorAcademicCleanupPort> academicCleanupPortProvider;
     private final Clock clock;
 
     public BatchService(
@@ -79,6 +80,7 @@ public class BatchService implements StudentBatchTabPort {
             AuditRecorder auditRecorder,
             ObjectProvider<ScheduleConflictChecker> conflictCheckerProvider,
             ObjectProvider<TutorSessionCleanupPort> sessionCleanupPortProvider,
+            ObjectProvider<TutorAcademicCleanupPort> academicCleanupPortProvider,
             Clock clock
     ) {
         this.batchRepository = batchRepository;
@@ -91,6 +93,7 @@ public class BatchService implements StudentBatchTabPort {
         this.auditRecorder = auditRecorder;
         this.conflictCheckerProvider = conflictCheckerProvider;
         this.sessionCleanupPortProvider = sessionCleanupPortProvider;
+        this.academicCleanupPortProvider = academicCleanupPortProvider;
         this.clock = clock;
     }
 
@@ -676,16 +679,30 @@ public class BatchService implements StudentBatchTabPort {
     @Override
     @Transactional(readOnly = true)
     public Set<UUID> findAssignedStudentIdsForUser(UUID tenantId, UUID userId) {
-        Optional<UUID> tutorId = resolveTutorIdForUser(tenantId, userId);
-        if (tutorId.isEmpty()) {
-            return Set.of();
-        }
-        List<UUID> batchIds = findBatchIdsForTutor(tenantId, tutorId.get());
+        List<UUID> batchIds = findAssignedBatchIdsForUser(tenantId, userId);
         if (batchIds.isEmpty()) {
             return Set.of();
         }
         return batchStudentRepository
                 .findByTenantIdAndBatchIdInAndStatus(tenantId, batchIds, EnrollmentStatus.ACTIVE)
+                .stream()
+                .map(BatchStudent::getStudentId)
+                .collect(Collectors.toSet());
+    }
+
+    @Transactional(readOnly = true)
+    public List<UUID> findAssignedBatchIdsForUser(UUID tenantId, UUID userId) {
+        Optional<UUID> tutorId = resolveTutorIdForUser(tenantId, userId);
+        if (tutorId.isEmpty()) {
+            return List.of();
+        }
+        return findBatchIdsForTutor(tenantId, tutorId.get());
+    }
+
+    @Transactional(readOnly = true)
+    public Set<UUID> findActiveEnrolledStudentIdsForBatch(UUID tenantId, UUID batchId) {
+        return batchStudentRepository
+                .findByTenantIdAndBatchIdAndStatus(tenantId, batchId, EnrollmentStatus.ACTIVE)
                 .stream()
                 .map(BatchStudent::getStudentId)
                 .collect(Collectors.toSet());
@@ -867,6 +884,12 @@ public class BatchService implements StudentBatchTabPort {
         int sessionsHandled = cleanup != null
                 ? cleanup.reassignOrClearFutureUnmarkedSessions(tenantId, tutor.getId(), replacementTutorId, today)
                 : 0;
+        TutorAcademicCleanupPort academicCleanup = academicCleanupPortProvider != null
+                ? academicCleanupPortProvider.getIfAvailable()
+                : null;
+        if (academicCleanup != null) {
+            academicCleanup.reassignTestsForDepartedTutor(tenantId, tutor.getId(), replacementTutorId);
+        }
 
         return new TutorDisableOutcome(tutor.getId(), assignedBatches.size(), sessionsHandled);
     }

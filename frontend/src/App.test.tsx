@@ -55,6 +55,8 @@ const MOCK_SESSION = {
       'PAYMENT_ADJUST',
       'REPORTS_VIEW_ALL',
       'REPORTS_VIEW_ASSIGNED',
+      'ACADEMICS_MANAGE',
+      'ACADEMICS_APPROVE_AI',
       'USERS_MANAGE_TUTORS',
       'SETTINGS_MANAGE',
     ],
@@ -1874,6 +1876,274 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     await waitFor(() => {
       expect(screen.getByText('Async Point-in-Time Snapshot Export Jobs')).toBeInTheDocument();
       expect(screen.getByText('COMPLETED')).toBeInTheDocument();
+    });
+  });
+
+  it('supports Sprint 9 Academics workspace: creates tests, generates guarded AI draft, requires approval, and dispatches announcements/reminders', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    const testsList: Array<Record<string, unknown>> = [];
+    const remarksList: Array<Record<string, unknown>> = [];
+    const announcementsList: Array<Record<string, unknown>> = [];
+    const remindersList: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me') || url.endsWith('/api/v1/auth/refresh')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_SESSION) } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD) } as Response;
+      }
+      if (url.includes('/api/v1/batches?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [{ id: 'batch-1', name: 'Grade 10 Physics', grade: 'Grade 10' }],
+              page: 0,
+              size: 100,
+              totalElements: 1,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [{ id: 'stud-1', fullName: 'Aarav Patel', admissionNumber: 'ADM-001' }],
+              page: 0,
+              size: 100,
+              totalElements: 1,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+      if (url.includes('/enrollments?status=ACTIVE')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify([{ studentId: 'stud-1', studentName: 'Aarav Patel', admissionNumber: 'ADM-001' }]),
+        } as Response;
+      }
+      if (url.includes('/api/v1/academics/tests') && method === 'GET' && !url.includes('/results') && !url.includes('/revisions')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(testsList) } as Response;
+      }
+      if (url.endsWith('/api/v1/academics/tests') && method === 'POST') {
+        const created = {
+          id: 'test-1',
+          batchId: 'batch-1',
+          batchName: 'Grade 10 Physics',
+          subjectId: 'sub-1',
+          subjectName: 'Physics',
+          title: 'Optics Assessment',
+          testDate: '2026-12-09',
+          maxMarks: 50,
+          passingMarks: 20,
+          gradingPolicy: 'PERCENTAGE',
+          status: 'DRAFT',
+          assignedTutorId: 'tut-1',
+          cancelReason: null,
+          recordedResultsCount: 0,
+          passedCount: 0,
+          classAveragePercentage: 0,
+          version: 0,
+          publishedAt: null,
+          cancelledAt: null,
+          createdAt: '2026-12-09T12:00:00Z',
+        };
+        testsList.push(created);
+        return { ok: true, status: 201, text: async () => JSON.stringify(created) } as Response;
+      }
+      if (url.includes('/results') || url.includes('/revisions')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([]) } as Response;
+      }
+      if (url.includes('/api/v1/academics/analytics')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              batchId: 'batch-1',
+              publishedTestsCount: 1,
+              totalAppearedEntries: 1,
+              overallAveragePercentage: 88.0,
+              passRatePercentage: 100.0,
+              studentProgress: [
+                {
+                  studentId: 'stud-1',
+                  fullName: 'Aarav Patel',
+                  admissionNumber: 'ADM-001',
+                  testsAppeared: 1,
+                  testsAbsent: 0,
+                  testsExempt: 0,
+                  passedTests: 1,
+                  averagePercentage: 88.0,
+                  attendancePercentage: 100.0,
+                  trendLabel: 'IMPROVING',
+                  testHistory: [],
+                },
+              ],
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/academics/remarks') && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(remarksList) } as Response;
+      }
+      if (url.endsWith('/api/v1/academics/remarks/ai-draft') && method === 'POST') {
+        const draft = {
+          id: 'rem-ai-1',
+          studentId: 'stud-1',
+          studentName: 'Aarav Patel',
+          batchId: 'batch-1',
+          authorName: 'AI Academic Assistant',
+          remarkText: 'AI Summary for Aarav Patel: Average score is 88.0% with 100.0% attendance.',
+          aiGenerated: true,
+          aiInsufficientData: false,
+          aiDataPointsCount: 2,
+          aiTrendFlag: 'ON_TRACK',
+          uiDisclosureBadge: 'AI Draft • Review Required',
+          approvalStatus: 'PENDING_REVIEW',
+          approvedByName: null,
+          approvedAt: null,
+          rejectionReason: null,
+          parentVisible: false,
+          deliveredAt: null,
+          version: 0,
+          createdAt: '2026-12-09T12:10:00Z',
+        };
+        remarksList.push(draft);
+        return { ok: true, status: 201, text: async () => JSON.stringify(draft) } as Response;
+      }
+      if (url.endsWith('/api/v1/academics/remarks/rem-ai-1/review') && method === 'POST') {
+        const approved = {
+          ...remarksList[0],
+          approvalStatus: 'APPROVED',
+          approvedByName: 'Meera Sharma',
+          parentVisible: true,
+        };
+        remarksList[0] = approved;
+        return { ok: true, status: 200, text: async () => JSON.stringify(approved) } as Response;
+      }
+      if (url.endsWith('/api/v1/announcements') && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(announcementsList) } as Response;
+      }
+      if (url.endsWith('/api/v1/announcements') && method === 'POST') {
+        const createdAnn = {
+          id: 'ann-1',
+          title: 'Term Exam Notice',
+          messageBody: 'Optics test starts Friday.',
+          audienceScope: 'CENTRE_WIDE',
+          batchId: null,
+          batchName: null,
+          category: 'TEST_ALERT',
+          scheduledFor: '2026-12-09T12:20:00Z',
+          status: 'DISPATCHED',
+          dispatchedAt: '2026-12-09T12:20:00Z',
+          totalTargeted: 3,
+          sentCount: 1,
+          skippedInactiveCount: 1,
+          skippedOptOutCount: 1,
+          failedCount: 0,
+          recipients: [],
+          createdAt: '2026-12-09T12:20:00Z',
+        };
+        announcementsList.push(createdAnn);
+        return { ok: true, status: 201, text: async () => JSON.stringify(createdAnn) } as Response;
+      }
+      if (url.endsWith('/api/v1/announcements/reminders') && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(remindersList) } as Response;
+      }
+      if (url.endsWith('/api/v1/announcements/reminders/evaluate') && method === 'POST') {
+        const rem = {
+          id: 'sr-1',
+          reminderKind: 'TEST',
+          referenceId: 'test-1',
+          batchId: 'batch-1',
+          studentId: null,
+          targetDate: '2026-12-09',
+          messageSummary: 'Upcoming test reminder',
+          status: 'SENT',
+          createdAt: '2026-12-09T12:25:00Z',
+        };
+        remindersList.push(rem);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              evaluatedDate: '2026-12-09',
+              testsReminded: 1,
+              pendingAttendanceReminded: 0,
+              upcomingClassesReminded: 0,
+              unresolvedFeesReminded: 0,
+              duplicatesSkipped: 0,
+              reminders: [rem],
+            }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 9 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Academics & AI\s+S9$/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Academics & AI\s+S9$/i }));
+
+    // Create assessment test
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Test Title/i)).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Test Title/i), { target: { value: 'Optics Assessment' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Create Test$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Created test "Optics Assessment"/i)).toBeInTheDocument();
+    });
+
+    // Generate guarded AI draft and verify Send to Parent stays disabled until human approval
+    fireEvent.click(screen.getByRole('tab', { name: /Progress & AI Review/i }));
+    await waitFor(() => {
+      expect(screen.getByText('IMPROVING')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Generate AI Draft/i }));
+    await waitFor(() => {
+      expect(screen.getByText('AI Draft • Review Required')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Send to Parent$/i })).toBeDisabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Approve AI Summary/i }));
+    await waitFor(() => {
+      expect(screen.getByText('APPROVED')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Send to Parent$/i })).not.toBeDisabled();
+    });
+
+    // Announcements & multi-category reminders
+    fireEvent.click(screen.getByRole('tab', { name: /Announcements & Reminders/i }));
+    fireEvent.change(screen.getByLabelText(/Announcement Title/i), { target: { value: 'Term Exam Notice' } });
+    fireEvent.change(screen.getByLabelText(/Announcement Message/i), { target: { value: 'Optics test starts Friday.' } });
+    fireEvent.click(screen.getByRole('button', { name: /Dispatch Announcement/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/1 sent, 1 inactive skipped, 1 opted-out skipped/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Evaluate & Send Reminders/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/\[TEST\]/)).toBeInTheDocument();
     });
   });
 });
