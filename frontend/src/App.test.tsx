@@ -53,6 +53,8 @@ const MOCK_SESSION = {
       'FEES_MANAGE',
       'PAYMENT_RECORD',
       'PAYMENT_ADJUST',
+      'REPORTS_VIEW_ALL',
+      'REPORTS_VIEW_ASSIGNED',
       'USERS_MANAGE_TUTORS',
       'SETTINGS_MANAGE',
     ],
@@ -1674,6 +1676,204 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Apply Adjustment/i }));
     await waitFor(() => {
       expect(screen.getByText(/Recorded WAIVER of INR 1000.00/i)).toBeInTheDocument();
+    });
+  });
+
+  it('navigates to Sprint 8 Reports & Exports workspace, views Daily/Finance tabs, exports PDF, and queues async snapshot job', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    const jobsList: Array<{
+      id: string;
+      reportType: string;
+      exportFormat: string;
+      scope: string;
+      status: string;
+      errorMessage: null;
+      rowCount: number;
+      startedAt: string;
+      completedAt: string;
+      createdAt: string;
+      parameters: Record<string, unknown>;
+    }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/refresh') || url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_SESSION),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD),
+        } as Response;
+      }
+      if (url.includes('/api/v1/batches?') || url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ items: [], page: 0, size: 100, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/reports/attendance/daily')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              date: '2026-12-09',
+              timezone: 'Asia/Kolkata',
+              scope: 'ALL',
+              latePolicy: 'COUNT_PRESENT',
+              leavePolicy: 'EXCLUDE',
+              scheduledSessions: 2,
+              finalizedSessions: 1,
+              cancelledSessions: 0,
+              totalEligible: 20,
+              totalPresent: 17,
+              totalAbsent: 2,
+              totalLate: 0,
+              totalLeave: 0,
+              overallAttendanceRate: 85.0,
+              notificationSummary: {
+                totalAbsentAlerts: 2,
+                sentCount: 1,
+                deliveredCount: 1,
+                readCount: 0,
+                failedCount: 0,
+                queuedCount: 0,
+                cancelledCount: 0,
+              },
+              sessions: [
+                {
+                  sessionId: 'sess-r1',
+                  batchId: 'batch-r1',
+                  batchName: 'Grade 10 Math',
+                  subject: 'Mathematics',
+                  tutorName: 'Rohan Iyer',
+                  startsAt: '2026-12-09T10:30:00Z',
+                  endsAt: '2026-12-09T11:30:00Z',
+                  sessionStatus: 'COMPLETED',
+                  finalized: true,
+                  eligibleCount: 20,
+                  presentCount: 17,
+                  absentCount: 2,
+                  lateCount: 0,
+                  leaveCount: 0,
+                  unmarkedCount: 1,
+                  attendanceRate: 85.0,
+                  notifications: {
+                    totalAbsentAlerts: 2,
+                    sentCount: 1,
+                    deliveredCount: 1,
+                    readCount: 0,
+                    failedCount: 0,
+                    queuedCount: 0,
+                    cancelledCount: 0,
+                  },
+                },
+              ],
+              batchBreakdown: [],
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/reports/finance')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              fromDate: '2026-12-01',
+              toDate: '2026-12-09',
+              timezone: 'Asia/Kolkata',
+              currencyCode: 'INR',
+              totalInvoices: 2,
+              overdueInvoicesCount: 0,
+              totalBilled: 4500,
+              totalDiscounts: 500,
+              totalLateFees: 0,
+              totalWaived: 500,
+              totalCollectedGross: 3000,
+              totalRefunded: 0,
+              netCollected: 3000,
+              totalOutstanding: 1000,
+              overdueAmount: 0,
+              reconciled: true,
+              collectionTrend: [],
+              invoices: [],
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/reports/export')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'Content-Disposition': 'attachment; filename="daily_attendance-report.pdf"' }),
+          blob: async () => new Blob(['%PDF-1.4\n'], { type: 'application/pdf' }),
+        } as unknown as Response;
+      }
+      if (url.endsWith('/api/v1/reports/jobs') && method === 'POST') {
+        const job = {
+          id: 'job-s8-1',
+          reportType: 'FINANCE',
+          exportFormat: 'XLSX',
+          scope: 'ALL',
+          status: 'COMPLETED',
+          errorMessage: null,
+          rowCount: 2,
+          startedAt: '2026-12-09T12:00:00Z',
+          completedAt: '2026-12-09T12:00:01Z',
+          createdAt: '2026-12-09T12:00:00Z',
+          parameters: {},
+        };
+        jobsList.push(job);
+        return { ok: true, status: 202, text: async () => JSON.stringify(job) } as Response;
+      }
+      if (url.endsWith('/api/v1/reports/jobs') && method === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify(jobsList) } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 8 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Reports & Exports\s+S8$/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Reports & Exports\s+S8$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Grade 10 Math')).toBeInTheDocument();
+      expect(screen.getAllByText('85.0%').length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Switch to Finance & Reconciliation tab and verify RECONCILED status
+    fireEvent.click(screen.getByRole('tab', { name: /Finance & Reconciliation/i }));
+    await waitFor(() => {
+      expect(screen.getByText('RECONCILED')).toBeInTheDocument();
+      expect(screen.getByText('INR 4500.00')).toBeInTheDocument();
+    });
+
+    // Trigger branded PDF export
+    fireEvent.click(screen.getByRole('button', { name: /Download PDF/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Exported daily_attendance-report\.pdf|Exported finance-report\.pdf/i)).toBeInTheDocument();
+    });
+
+    // Queue async snapshot export job
+    fireEvent.click(screen.getByRole('button', { name: /Queue Snapshot Job/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Async Point-in-Time Snapshot Export Jobs')).toBeInTheDocument();
+      expect(screen.getByText('COMPLETED')).toBeInTheDocument();
     });
   });
 });

@@ -128,4 +128,17 @@ List endpoints return `PageResponse<T>`:
   - `POST /api/v1/fees/adjustments` (`PAYMENT_ADJUST`) — appends immutable `REFUND`, `REVERSAL`, `WAIVER`, `LATE_FEE`, or `MANUAL_CREDIT` records with mandatory audit reason.
   - `GET /api/v1/fees/reconciliation`, `GET /api/v1/fees/reminders`, `POST /api/v1/fees/reminders/run`.
 
+## 13. Sprint 8 Reports, Branded Exports & Snapshot Jobs Contract
+- **RBAC-Scoped Analytical Endpoints:**
+  - `GET /api/v1/reports/attendance/daily?date=YYYY-MM-DD&batchId=&scope=` (`REPORTS_VIEW_ALL` or `REPORTS_VIEW_ASSIGNED`) — centre-timezone daily attendance summary, per-session & batch breakdown, and WhatsApp absent alert delivery counts (`SENT`, `DELIVERED`, `READ`, `FAILED`, `QUEUED`, `CANCELLED`).
+  - `GET /api/v1/reports/attendance/monthly?month=YYYY-MM&batchId=&scope=` (`REPORTS_VIEW_ALL` or `REPORTS_VIEW_ASSIGNED`) — monthly attendance rate, absence trend by day, batch comparison, and student comparison excluding cancelled sessions.
+  - `GET /api/v1/reports/finance?fromDate=&toDate=` (`REPORTS_VIEW_ALL` only; `403 FORBIDDEN` for tutor-scoped users) — reconciled billing summary (`totalBilled`, `totalDiscounts`, `totalLateFees`, `totalWaived`, `totalCollectedGross`, `totalRefunded`, `netCollected`, `totalOutstanding`, `overdueAmount`, `reconciled`), period trend, and invoice ledger rows.
+  - `GET /api/v1/reports/centre?fromDate=&toDate=` (`REPORTS_VIEW_ALL` only; `403 FORBIDDEN` for tutor-scoped users) — centre student funnel (`activeStudents`, `newAdmissionsInPeriod`, `inactiveStudents`, `archivedStudents`), batch utilization, and tutor activity breakdown.
+  - `GET /api/v1/reports/students/{studentId}?fromDate=&toDate=&scope=` (`REPORTS_VIEW_ALL` or `REPORTS_VIEW_ASSIGNED` for students in assigned batches) — consolidated student profile, attendance metrics, fee invoices/balance, test/remark counts, and WhatsApp notifications sent.
+- **Branded Exports & OWASP Spreadsheet Sanitization:**
+  - `GET /api/v1/reports/export?reportType=&format=PDF|XLSX|CSV&...` — synchronous export returning `application/pdf` (OpenPDF `#0F2744` Deep Navy headers, multi-page header repeat & empty state handling), `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (Apache POI `#0F2744` styling), or UTF-8 CSV. All cell strings starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (after leading-whitespace normalization) are neutralized with a leading apostrophe (`'`).
+- **Async Point-in-Time Snapshot Export Jobs:**
+  - `POST /api/v1/reports/jobs` (`202 ACCEPTED`) — captures the tabular snapshot transactionally before triggering background rendering (`@Async`) so concurrent edits never cause mid-export tearing; persists artifact SHA-256 & bytes in `generated_reports`.
+  - `GET /api/v1/reports/jobs`, `GET /api/v1/reports/jobs/{jobId}`, `GET /api/v1/reports/jobs/{jobId}/download` — poll job lifecycle (`QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`) and download binary attachment within strict tenant + role scope.
+
 

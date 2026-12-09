@@ -73,7 +73,7 @@
 | **5** | Attendance management | 2 weeks | Reliable attendance | `[x] Complete` | [SPRINT_5_AUDIT.md](./docs/audits/SPRINT_5_AUDIT.md) |
 | **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[x] Complete` | [SPRINT_6_AUDIT.md](./docs/audits/SPRINT_6_AUDIT.md) |
 | **7** | Fee & payment management | 2 weeks | Financial tracking | `[x] Complete` | [SPRINT_7_AUDIT.md](./docs/audits/SPRINT_7_AUDIT.md) |
-| **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[ ] Not Started` | `Pending` |
+| **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[x] Complete` | [SPRINT_8_AUDIT.md](./docs/audits/SPRINT_8_AUDIT.md) |
 | **9** | Academic & advanced features | 2 weeks | Expanded management | `[ ] Not Started` | `Pending` |
 | **10** | Security, audit & production release | 3 weeks | Production candidate | `[ ] Not Started` | `Pending` |
 
@@ -285,24 +285,24 @@
 **Duration:** 2 weeks | **Focus:** Give owners and authorized tutors accurate daily, monthly, student, batch, and finance reports.
 
 #### Implementation Tasks
-- [ ] Daily attendance report: scheduled classes, present, absent, late, leave, batch breakdown, notification status.
-- [ ] Monthly attendance report: eligible sessions, attendance rate, absence trend, student and batch comparisons.
-- [ ] Finance report: billed amount, collected amount, outstanding, overdue, discounts, refunds, collection trend.
-- [ ] Centre administration report: active students, admissions, discontinued students, batches, tutor activity.
-- [ ] Individual student report: profile, attendance, fee history, test results, tutor remarks.
-- [ ] Export PDF (branded `#0F2744` navy headers) and Excel (Apache POI) with permission checks and CSV/formula-injection sanitization.
-- [ ] Use consistent centre-timezone date/time boundaries and report-generation snapshots/async jobs for large exports.
+- [x] Daily attendance report: scheduled classes, present, absent, late, leave, batch breakdown, notification status.
+- [x] Monthly attendance report: eligible sessions, attendance rate, absence trend, student and batch comparisons.
+- [x] Finance report: billed amount, collected amount, outstanding, overdue, discounts, refunds, collection trend.
+- [x] Centre administration report: active students, admissions, discontinued students, batches, tutor activity.
+- [x] Individual student report: profile, attendance, fee history, test results, tutor remarks.
+- [x] Export PDF (branded `#0F2744` navy headers) and Excel (Apache POI) with permission checks and CSV/formula-injection sanitization.
+- [x] Use consistent centre-timezone date/time boundaries and report-generation snapshots/async jobs for large exports.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] No data / clear empty states; student joins/leaves mid-month; cancelled sessions; multiple batches; partial invoices; refunds.
-- [ ] Report generated during concurrent edits; large exports blocking core APIs; timezone boundaries; PDF page overflow.
-- [ ] Spreadsheet formula injection (`=`, `+`, `-`, `@`); tutor attempts to request centre-wide report.
+- [x] No data / clear empty states; student joins/leaves mid-month; cancelled sessions; multiple batches; partial invoices; refunds.
+- [x] Report generated during concurrent edits; large exports blocking core APIs; timezone boundaries; PDF page overflow.
+- [x] Spreadsheet formula injection (`=`, `+`, `-`, `@`); tutor attempts to request centre-wide report.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Reports reconcile with source data; date filters accurate; PDF/Excel exports work safely; permissions enforced; large exports async; empty states clear.
 - **Deliverables:** Daily/monthly dashboards; student & batch reports; finance reports; PDF/Excel exports; reconciliation tests.
 
-> **Milestone 5 (After Sprint 8):** Daily/monthly reports and exports.
+> **Milestone 5 (After Sprint 8):** ✅ Completed — Daily/monthly reports and exports.
 
 ---
 

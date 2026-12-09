@@ -79,8 +79,7 @@ export interface ApiRequestOptions extends RequestInit {
   _retried?: boolean;
 }
 
-export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promise<T> {
-  const url = `${appEnv.apiBaseUrl}${path}`;
+function buildRequestHeaders(init?: ApiRequestOptions, overrideToken?: string): Headers {
   const headers = new Headers(init?.headers);
   if (!headers.has('X-Request-Id')) {
     headers.set('X-Request-Id', generateRequestId());
@@ -88,7 +87,9 @@ export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promi
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (!init?.skipAuth && !headers.has('Authorization') && transportHooks) {
+  if (overrideToken) {
+    headers.set('Authorization', `Bearer ${overrideToken}`);
+  } else if (!init?.skipAuth && !headers.has('Authorization') && transportHooks) {
     const token = transportHooks.getAccessToken();
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
@@ -97,8 +98,12 @@ export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promi
   if (!headers.has('X-Workspace-Mode') && workspaceModeProvider) {
     headers.set('X-Workspace-Mode', workspaceModeProvider().toUpperCase());
   }
+  return headers;
+}
 
-  const response = await fetch(url, { ...init, headers });
+async function performAuthorizedFetch(path: string, init?: ApiRequestOptions): Promise<Response> {
+  const url = `${appEnv.apiBaseUrl}${path}`;
+  const response = await fetch(url, { ...init, headers: buildRequestHeaders(init) });
 
   if (
     response.status === 401 &&
@@ -108,13 +113,11 @@ export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promi
   ) {
     const nextToken = await transportHooks.tryRefreshSession();
     if (nextToken) {
-      const retryHeaders = new Headers(init?.headers);
-      retryHeaders.set('X-Request-Id', generateRequestId());
-      if (init?.body && !retryHeaders.has('Content-Type')) {
-        retryHeaders.set('Content-Type', 'application/json');
-      }
-      retryHeaders.set('Authorization', `Bearer ${nextToken}`);
-      return apiFetch<T>(path, { ...init, headers: retryHeaders, _retried: true });
+      return fetch(url, {
+        ...init,
+        headers: buildRequestHeaders(init, nextToken),
+        _retried: true,
+      } as RequestInit);
     }
     transportHooks.onUnauthorized();
   }
@@ -136,6 +139,12 @@ export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promi
     );
   }
 
+  return response;
+}
+
+export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promise<T> {
+  const response = await performAuthorizedFetch(path, init);
+
   if (response.status === 204) {
     return undefined as T;
   }
@@ -145,6 +154,17 @@ export async function apiFetch<T>(path: string, init?: ApiRequestOptions): Promi
     return undefined as T;
   }
   return JSON.parse(text) as T;
+}
+
+export async function apiFetchBlob(
+  path: string,
+  init?: ApiRequestOptions
+): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await performAuthorizedFetch(path, init);
+  const disposition = response.headers.get('Content-Disposition');
+  const match = disposition?.match(/filename="?([^";]+)"?/i);
+  const blob = await response.blob();
+  return { blob, filename: match?.[1] ?? null };
 }
 
 export function fetchSystemHealth(): Promise<SystemHealth> {

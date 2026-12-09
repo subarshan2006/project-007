@@ -803,15 +803,7 @@ public class AttendanceService implements StudentAttendanceTabPort {
                 ? centre.attendanceLatePolicy() : "COUNT_AS_PRESENT";
         String leavePolicy = centre.attendanceLeavePolicy() != null
                 ? centre.attendanceLeavePolicy() : "EXCLUDE_FROM_ABSENCE";
-
-        double lateWeight = switch (latePolicy) {
-            case "HALF_DAY" -> 0.5;
-            case "COUNT_AS_ABSENT" -> 0.0;
-            default -> 1.0;
-        };
-        int denominator = present + absent + late + ("COUNT_AS_ABSENT".equals(leavePolicy) ? leave : 0);
-        double numerator = present + (late * lateWeight);
-        double percentage = denominator == 0 ? 0.0 : Math.round((numerator / denominator) * 1000.0) / 10.0;
+        double percentage = computePercentage(present, absent, late, leave, latePolicy, leavePolicy);
 
         return new AttendanceDtos.AttendanceSummaryStats(
                 records.size(),
@@ -855,6 +847,26 @@ public class AttendanceService implements StudentAttendanceTabPort {
             }
         }
         return count;
+    }
+
+    public static double computePercentage(
+            int present,
+            int absent,
+            int late,
+            int leave,
+            String latePolicy,
+            String leavePolicy
+    ) {
+        String lp = latePolicy != null ? latePolicy : "COUNT_AS_PRESENT";
+        String lvp = leavePolicy != null ? leavePolicy : "EXCLUDE_FROM_ABSENCE";
+        double lateWeight = switch (lp) {
+            case "HALF_DAY" -> 0.5;
+            case "COUNT_AS_ABSENT" -> 0.0;
+            default -> 1.0;
+        };
+        int denominator = present + absent + late + ("COUNT_AS_ABSENT".equals(lvp) ? leave : 0);
+        double numerator = present + (late * lateWeight);
+        return denominator == 0 ? 0.0 : Math.round((numerator / denominator) * 1000.0) / 10.0;
     }
 
     private static TenantContext requireContext() {

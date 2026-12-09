@@ -35,6 +35,8 @@ public interface NotificationRepository
 
     List<Notification> findByTenantIdAndAttendanceRecordId(UUID tenantId, UUID attendanceRecordId);
 
+    List<Notification> findByTenantIdAndClassSessionIdIn(UUID tenantId, Collection<UUID> sessionIds);
+
     List<Notification> findByTenantIdAndStudentIdOrderByCreatedAtDesc(UUID tenantId, UUID studentId);
 
     Page<Notification> findByTenantIdOrderByCreatedAtDesc(UUID tenantId, Pageable pageable);
