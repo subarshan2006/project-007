@@ -287,6 +287,16 @@ public class StudentService {
     }
 
     @Transactional(readOnly = true)
+    public List<ReportStudentBrief> findAllStudentsSummaryForTenant(UUID tenantId) {
+        return studentRepository.findByTenantIdOrderByFullNameAsc(tenantId).stream()
+                .map(s -> new ReportStudentBrief(
+                        s.getId(), s.getFullName(), s.getAdmissionNumber(),
+                        s.getGrade(), s.getJoiningDate(), s.getStatus()
+                ))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public Map<UUID, StudentDtos.StudentBrief> findStudentBriefs(Collection<UUID> studentIds) {
         if (studentIds == null || studentIds.isEmpty()) {
             return Map.of();
@@ -683,6 +693,16 @@ public class StudentService {
     }
 
     public record BillingStudentBrief(UUID studentId, String fullName, String admissionNumber, LocalDate joiningDate) {
+    }
+
+    public record ReportStudentBrief(
+            UUID studentId,
+            String fullName,
+            String admissionNumber,
+            String grade,
+            LocalDate joiningDate,
+            StudentStatus status
+    ) {
     }
 
     public record InitialGuardianAttachment(

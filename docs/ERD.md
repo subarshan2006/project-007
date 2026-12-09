@@ -326,7 +326,20 @@ erDiagram
   - `payments`, `payment_allocations`, and append-only `payment_adjustments` (`REFUND`, `REVERSAL`, `WAIVER`, `LATE_FEE`, `MANUAL_CREDIT`) enforcing receiver attribution, `PENDING_VERIFICATION`/`VERIFIED`/`REJECTED`, and zero silent deletes.
   - `fee_reminders` (`UPCOMING`, `DUE_DATE`, `OVERDUE`, `UNIQUE (tenant_id, invoice_id, reminder_type, scheduled_date)`).
 
-## 9. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 9. Sprint 8 Reports & Snapshot Export Jobs Schema (`V10`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ report_jobs : "queues"
+    users ||--o{ report_jobs : "requests"
+    report_jobs ||--|| generated_reports : "materializes"
+```
+
+- **Tables Added (`V10`):**
+  - `report_jobs` (`id`, `tenant_id`, `requested_by_user_id`, `report_type` (`DAILY_ATTENDANCE`, `MONTHLY_ATTENDANCE`, `FINANCE`, `CENTRE_ADMIN`, `STUDENT_REPORT`), `export_format` (`PDF`, `XLSX`, `CSV`), `scope` (`ALL`, `ASSIGNED`), `parameters` JSONB, `snapshot_payload` JSONB frozen synchronously before async file rendering to eliminate mid-export edit tearing, `status` (`QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`), `error_message`, `row_count`, `started_at`, `completed_at`, `CONSTRAINT uq_report_jobs_tenant_id UNIQUE (tenant_id, id)`).
+  - `generated_reports` (`id`, `tenant_id`, `report_job_id`, `report_type`, `export_format`, `file_name`, `content_type`, `byte_size`, `checksum_sha256`, `content_bytes` BYTEA, composite `(tenant_id, report_job_id)` FK referencing `report_jobs(tenant_id, id)`).
+
+## 10. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
@@ -342,14 +355,15 @@ erDiagram
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 10. Flyway Migration & Rollback Considerations
+## 11. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 7 (`V9`) in non-production environments, clean rollback drops `fee_reminders`, `payment_adjustments`, `payment_allocations`, `payments`, `invoice_items`, `fee_invoices`, `student_fee_discounts`, and `fee_structures` in reverse FK order.
+  4. For Sprint 8 (`V10`) in non-production environments, clean rollback drops `generated_reports` and `report_jobs` in reverse FK order.
+  5. For Sprint 7 (`V9`) in non-production environments, clean rollback drops `fee_reminders`, `payment_adjustments`, `payment_allocations`, `payments`, `invoice_items`, `fee_invoices`, `student_fee_discounts`, and `fee_structures` in reverse FK order.
   5. For Sprint 6 (`V8`) in non-production environments, clean rollback drops `webhook_events`, `notification_attempts`, `notifications`, and `notification_templates` in reverse FK order.
   5. For Sprint 3 (`V5`) in non-production environments, clean rollback drops `class_sessions`, `holidays`, `class_schedules`, `batch_students`, `tutor_batch_assignments`, `batches`, and `tutor_profiles` in reverse FK order.
   5. For Sprint 2 (`V4`) in non-production environments, clean rollback drops `student_guardians`, `guardians`, and `students` in reverse FK order.

@@ -42,4 +42,10 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     );
 
     List<AttendanceRecord> findByTenantIdAndSessionDateOrderByCreatedAtAsc(UUID tenantId, LocalDate sessionDate);
+
+    List<AttendanceRecord> findByTenantIdAndSessionDateBetweenOrderBySessionDateAscCreatedAtAsc(
+            UUID tenantId,
+            LocalDate fromDate,
+            LocalDate toDate
+    );
 }
