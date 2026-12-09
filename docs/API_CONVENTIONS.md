@@ -154,4 +154,15 @@ List endpoints return `PageResponse<T>`:
   - `GET /api/v1/announcements`, `POST /api/v1/announcements` — dispatch `CENTRE_WIDE` (`CENTRE_MANAGE` / `BATCH_VIEW_ALL` / `REPORTS_VIEW_ALL` required; `403` for tutors), `BATCH`, or `CUSTOM_STUDENTS` announcements with duplicate `idempotencyKey` protection (`409` on altered payload) and per-student recipient audit (`SENT`, `SKIPPED_INACTIVE`, `SKIPPED_OPT_OUT`).
   - `GET /api/v1/announcements/reminders`, `POST /api/v1/announcements/reminders/evaluate` — evaluate and idempotently trigger reminders across upcoming tests, pending attendance, upcoming classes, and unresolved fee invoices.
 
+## 15. Sprint 10 Security Hardening, Operational Monitoring & Privacy Contract
+- **Defensive Security Headers & Fail-Closed Production Checks:**
+  - All HTTP responses enforce `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
+  - When `prod` profile is active (`application-prod.yml`), Swagger/OpenAPI endpoints (`/swagger-ui/**`, `/v3/api-docs/**`) are disabled and refused, wildcard `*` CORS is blocked on startup, and `CLOUD_API` WhatsApp mode rejects placeholder credentials.
+  - Suspended centres (`tenants.status = SUSPENDED`) immediately fail closed with `403 FORBIDDEN` across all active sessions.
+- **Privacy Portability & Student PII Anonymization:**
+  - `POST /api/v1/students/{studentId}/anonymize` (`STUDENT_ARCHIVE` + `CENTRE_MANAGE`) — redacts student name/school/DOB/notes (`ARCHIVED`) and deletes guardian notification links while preserving immutable financial invoices, attendance history, and `STUDENT_PII_ANONYMIZED` audit logs.
+  - `GET /api/v1/system/privacy-export` (`CENTRE_MANAGE` + `SETTINGS_MANAGE`) — exports tenant-scoped compliance metadata and student summaries excluding credentials and secret hashes.
+- **Operational Telemetry:**
+  - `GET /api/v1/system/monitoring` (`CENTRE_MANAGE` or `SETTINGS_MANAGE`) — returns `alertState` (`HEALTHY` vs `ATTENTION_REQUIRED`), `pendingOutboxCount`, `failedOutboxCount`, `queuedNotificationsCount`, `failedNotificationsCount`, and `ledgerReconciled`.
+
 

@@ -31,6 +31,8 @@ frontend/coverage/
 *.tsbuildinfo
 npm-debug.log*
 
-# Test & Audit scratch
+# Test, Audit & Operational Backup scratch
 playwright-report/
 test-results/
+backups/
+*.dump*

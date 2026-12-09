@@ -172,6 +172,19 @@ public class StudentController {
         ));
     }
 
+    @PostMapping("/{studentId}/anonymize")
+    @PreAuthorize("hasAuthority('STUDENT_ARCHIVE') and hasAuthority('CENTRE_MANAGE')")
+    @Operation(summary = "Privacy compliance endpoint: anonymize student PII and unlink guardians while preserving immutable ledger/audit history")
+    public ResponseEntity<StudentDtos.StudentDto> anonymizeStudent(
+            @PathVariable UUID studentId,
+            @RequestBody(required = false) LifecycleReasonRequest request
+    ) {
+        return ResponseEntity.ok(studentService.anonymizeStudent(
+                studentId,
+                request != null ? request.reason() : null
+        ));
+    }
+
     @PostMapping("/{studentId}/rejoin")
     @PreAuthorize("hasAuthority('STUDENT_ARCHIVE')")
     @Operation(summary = "Rejoin an inactive or archived student back into active status")

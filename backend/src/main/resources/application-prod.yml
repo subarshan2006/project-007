@@ -1,0 +1,36 @@
+# Production profile — strict security, proxy TLS forwarding, disabled Swagger, and minimal telemetry exposure
+spring:
+  jpa:
+    show-sql: false
+  datasource:
+    hikari:
+      maximum-pool-size: ${TUTORFLOW_DB_POOL_SIZE:20}
+      minimum-idle: 5
+      connection-timeout: 10000
+
+server:
+  forward-headers-strategy: framework
+  error:
+    include-stacktrace: never
+    include-message: never
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+
+tutorflow:
+  auth:
+    expose-dev-tokens: false
+  startup:
+    fail-on-missing-env: true
