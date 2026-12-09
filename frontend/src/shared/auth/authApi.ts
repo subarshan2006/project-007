@@ -183,6 +183,7 @@ export interface UpdateCentrePayload {
   currencyCode?: string;
   attendanceLatePolicy?: string;
   attendanceLeavePolicy?: string;
+  whatsappEnabled?: boolean;
 }
 
 export function registerCentre(payload: CentreRegistrationPayload): Promise<CentreRegistrationResponse> {

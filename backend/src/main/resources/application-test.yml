@@ -12,5 +12,13 @@ tutorflow:
     jwt-secret: test-only-isolated-jwt-secret-key-minimum-32-chars
   auth:
     expose-dev-tokens: false
+  whatsapp:
+    mode: SANDBOX
+    phone-number-id: test-phone-id
+    app-secret: test-whatsapp-webhook-secret-32-chars
+    verify-token: test-whatsapp-verify-token
+    scheduler-enabled: false
+    max-retries: 3
+    base-retry-delay-seconds: 0
   startup:
     fail-on-missing-env: false

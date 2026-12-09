@@ -1222,4 +1222,207 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       expect(screen.getByText(/Reason: Entered late with excuse/i)).toBeInTheDocument();
     });
   });
+
+  it('supports Sprint 6 WhatsApp Logs filters, manual queue dispatch, retry, and template approval', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    let whatsappEnabled = false;
+    let notifStatus: 'DELIVERED' | 'FAILED' | 'QUEUED' = 'FAILED';
+    let failureCode: string | null = 'NO_CONSENT';
+    let failureReason: string | null = 'Guardian consent status is NOT_ASKED.';
+    let templateStatus: 'DRAFT' | 'APPROVED' = 'DRAFT';
+
+    const buildNotificationList = () => {
+      const items = [
+        {
+          id: 'notif-1',
+          templateId: 'tpl-1',
+          studentId: 'stud-1',
+          studentName: 'Aarav Patel',
+          guardianId: 'guard-1',
+          guardianName: 'Priya Patel',
+          attendanceRecordId: 'att-1',
+          classSessionId: 'sess-1',
+          channel: 'WHATSAPP',
+          eventType: 'ATTENDANCE_ABSENT_FINALIZED',
+          recipientPhone: '+919876543210',
+          templateName: 'tutorflow_absent_alert',
+          languageCode: 'en',
+          templateParams: ['Aarav Patel', 'Grade 10 Physics', '2026-12-08', 'Apex Science Academy'],
+          renderedMessage: 'Hello, Aarav Patel was marked absent for Grade 10 Physics on 2026-12-08 (Apex Science Academy).',
+          status: notifStatus,
+          failureCode,
+          failureReason,
+          retryCount: notifStatus === 'FAILED' ? 1 : 2,
+          maxRetries: 3,
+          nextAttemptAt: null,
+          providerMessageId: notifStatus === 'DELIVERED' ? 'wamid.s6.1' : null,
+          sentAt: notifStatus === 'DELIVERED' ? '2026-12-08T13:15:00Z' : null,
+          deliveredAt: notifStatus === 'DELIVERED' ? '2026-12-08T13:15:05Z' : null,
+          readAt: null,
+          cancelledAt: null,
+          createdAt: '2026-12-08T13:10:00Z',
+          attempts: [],
+        },
+      ];
+      return {
+        whatsappEnabled,
+        counts: {
+          pending: 0,
+          queued: notifStatus === 'QUEUED' ? 1 : 0,
+          sent: 0,
+          delivered: notifStatus === 'DELIVERED' ? 1 : 0,
+          read: 0,
+          failed: notifStatus === 'FAILED' ? 1 : 0,
+          cancelled: 0,
+        },
+        items,
+        page: 0,
+        size: 15,
+        totalElements: items.length,
+        totalPages: 1,
+        hasNext: false,
+        hasPrevious: false,
+      };
+    };
+
+    const buildTemplates = () => [
+      {
+        id: 'tpl-1',
+        code: 'ABSENT_ALERT_V1',
+        name: 'Absent Attendance Alert',
+        providerTemplateName: 'tutorflow_absent_alert',
+        languageCode: 'en',
+        eventType: 'ATTENDANCE_ABSENT_FINALIZED',
+        bodyTemplate: 'Hello, {{1}} was marked absent for {{2}} on {{3}} ({{4}}).',
+        approvalStatus: 'APPROVED',
+        active: true,
+        createdAt: '2026-12-08T10:00:00Z',
+        updatedAt: '2026-12-08T10:00:00Z',
+      },
+      {
+        id: 'tpl-2',
+        code: 'ABSENT_ALERT_HI',
+        name: 'Hindi Absent Alert',
+        providerTemplateName: 'tutorflow_absent_alert_hi',
+        languageCode: 'hi',
+        eventType: 'ATTENDANCE_ABSENT_FINALIZED',
+        bodyTemplate: 'Namaste, {{1}} absent on {{3}}.',
+        approvalStatus: templateStatus,
+        active: true,
+        createdAt: '2026-12-08T10:05:00Z',
+        updatedAt: '2026-12-08T10:05:00Z',
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              user: MOCK_SESSION.user,
+              centre: { ...MOCK_CENTRE, whatsappEnabled },
+              sessionId: MOCK_SESSION.sessionId,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD),
+        } as Response;
+      }
+      if (url.includes('/api/v1/notifications/templates/') && method === 'PATCH') {
+        templateStatus = 'APPROVED';
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(buildTemplates()[1]),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/templates')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(buildTemplates()),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/dispatch-now') && method === 'POST') {
+        whatsappEnabled = true;
+        notifStatus = 'DELIVERED';
+        failureCode = null;
+        failureReason = null;
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              outboxEventsProcessed: 1,
+              notificationsCreated: 1,
+              deliveriesAttempted: 1,
+              sentCount: 1,
+              failedCount: 0,
+              scheduledRetryCount: 0,
+              cancelledCount: 0,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/notif-1/retry') && method === 'POST') {
+        notifStatus = 'QUEUED';
+        failureCode = null;
+        failureReason = null;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(buildNotificationList().items[0]),
+        } as Response;
+      }
+      if (url.includes('/api/v1/notifications?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(buildNotificationList()),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 6 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/WhatsApp automation is currently turned off/i)).toBeInTheDocument();
+      expect(screen.getByText(/NO_CONSENT:/i)).toBeInTheDocument();
+    });
+
+    // Retry failed notification
+    fireEvent.click(screen.getByRole('button', { name: /^Retry$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Notification re-queued/i)).toBeInTheDocument();
+    });
+
+    // Approve Hindi draft template
+    fireEvent.click(screen.getByRole('button', { name: /Approve Template/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Template approval status updated to APPROVED/i)).toBeInTheDocument();
+    });
+
+    // Dispatch queue manually
+    fireEvent.click(screen.getByRole('button', { name: /Process Queue Now/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Queue processed: 1 outbox event\(s\), 1 sent/i)).toBeInTheDocument();
+    });
+  });
 });

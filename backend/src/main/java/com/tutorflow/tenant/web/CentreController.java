@@ -56,7 +56,8 @@ public class CentreController {
                         request.timezone(),
                         request.currencyCode(),
                         request.attendanceLatePolicy(),
-                        request.attendanceLeavePolicy()
+                        request.attendanceLeavePolicy(),
+                        request.whatsappEnabled()
                 )
         );
         return ResponseEntity.ok(updated);
@@ -81,7 +82,8 @@ public class CentreController {
             @Size(max = 64) String timezone,
             @Size(min = 3, max = 10) String currencyCode,
             @Size(max = 40) String attendanceLatePolicy,
-            @Size(max = 40) String attendanceLeavePolicy
+            @Size(max = 40) String attendanceLeavePolicy,
+            Boolean whatsappEnabled
     ) {
     }
 }

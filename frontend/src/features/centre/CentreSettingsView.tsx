@@ -39,6 +39,7 @@ export function CentreSettingsView() {
   const [attendanceLeavePolicy, setAttendanceLeavePolicy] = useState(
     centre?.attendanceLeavePolicy ?? 'EXCLUDE_FROM_ABSENCE'
   );
+  const [whatsappEnabled, setWhatsappEnabled] = useState(centre?.whatsappEnabled ?? false);
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'present' | 'absent'; text: string } | null>(null);
@@ -89,6 +90,7 @@ export function CentreSettingsView() {
       setCurrencyCode(centre.currencyCode);
       setAttendanceLatePolicy(centre.attendanceLatePolicy);
       setAttendanceLeavePolicy(centre.attendanceLeavePolicy ?? 'EXCLUDE_FROM_ABSENCE');
+      setWhatsappEnabled(centre.whatsappEnabled);
     }
   }, [centre]);
 
@@ -107,6 +109,7 @@ export function CentreSettingsView() {
         currencyCode,
         attendanceLatePolicy,
         attendanceLeavePolicy,
+        whatsappEnabled,
       });
       updateCentreState(updated);
       setFeedback({ tone: 'present', text: 'Centre profile and settings saved.' });
@@ -289,6 +292,27 @@ export function CentreSettingsView() {
               <option value="EXCLUDE_FROM_ABSENCE">Exclude Approved Leave from %</option>
               <option value="COUNT_AS_ABSENT">Include Leave in Total Sessions (0%)</option>
             </select>
+          </div>
+
+          <div className="sm:col-span-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] p-3.5">
+            <label
+              htmlFor="centre-whatsapp-enabled"
+              className="flex items-start gap-2.5 text-sm font-medium text-[var(--tf-navy-900)] cursor-pointer"
+            >
+              <input
+                id="centre-whatsapp-enabled"
+                type="checkbox"
+                checked={whatsappEnabled}
+                onChange={(e) => setWhatsappEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-[var(--tf-border-input)]"
+              />
+              <span>
+                Enable WhatsApp Automated Absent Notifications
+                <span className="block text-xs font-normal text-[var(--tf-text-secondary)]">
+                  Automatically queue and dispatch approved Cloud API WhatsApp alerts to opted-in guardians when class attendance is finalized.
+                </span>
+              </span>
+            </label>
           </div>
 
           <div className="sm:col-span-2 flex justify-end">

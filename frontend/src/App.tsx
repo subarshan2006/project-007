@@ -8,6 +8,7 @@ import { CentreSettingsView } from './features/centre/CentreSettingsView';
 import { TutorManagementView } from './features/centre/TutorManagementView';
 import { AdminDashboardView } from './features/dashboard/AdminDashboardView';
 import { TutorDashboardView } from './features/dashboard/TutorDashboardView';
+import { WhatsAppLogsView } from './features/notifications/WhatsAppLogsView';
 import { StudentsWorkspaceView } from './features/students/StudentsWorkspaceView';
 import { AuthProvider, useAuth } from './shared/auth/AuthContext';
 import { ModeProvider, useWorkspaceMode } from './shared/theme/ModeContext';
@@ -60,12 +61,16 @@ function WorkspaceContent() {
       {activeSection === 'students' && <StudentsWorkspaceView />}
       {activeSection === 'batches' && <BatchesWorkspaceView />}
       {activeSection === 'attendance' && <AttendanceWorkspaceView initialSessionId={attendanceSessionId} />}
+      {activeSection === 'whatsapp' && mode === 'admin' && (
+        <WhatsAppLogsView onOpenSettings={() => setActiveSection('settings')} />
+      )}
       {activeSection === 'settings' && mode === 'admin' && <CentreSettingsView />}
       {activeSection !== 'overview' &&
         activeSection !== 'tutors' &&
         activeSection !== 'students' &&
         activeSection !== 'batches' &&
         activeSection !== 'attendance' &&
+        activeSection !== 'whatsapp' &&
         activeSection !== 'settings' && (
         <section className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-8 text-center">
           <CalendarClock className="mx-auto h-8 w-8 text-[var(--tf-mode-primary)]" aria-hidden="true" />
