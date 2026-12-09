@@ -788,9 +788,47 @@ export function StudentProfilePanel({
           )}
 
           {activeTab === 'academics' && (
-            <div className="text-sm text-[var(--tf-text-secondary)]">
-              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Tests & Tutor Remarks ({academics.sprintTarget})</h2>
-              <p className="mt-2">Recorded tests: {academics.testsCount}. Academic scores and approved parent remarks appear here.</p>
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">
+                  Tests & Tutor Remarks ({academics.sprintTarget})
+                </h2>
+                <p className="mt-1 text-xs text-[var(--tf-text-secondary)]">
+                  Recorded tests: {academics.testsCount} • Approved remarks: {academics.remarks.length}
+                </p>
+              </div>
+              {academics.results.length > 0 ? (
+                <div className="space-y-2">
+                  {academics.results.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] px-3 py-2 text-xs"
+                    >
+                      <span className="font-medium text-[var(--tf-text-primary)]">{item.title}</span>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge tone={item.status === 'AB' || item.status === 'F' ? 'absent' : 'present'}>
+                          {item.status}
+                        </StatusBadge>
+                        <span className="font-mono text-[var(--tf-text-muted)]">{item.timestamp}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-[var(--tf-border-input)] py-4 text-center text-xs text-[var(--tf-text-muted)]">
+                  No test scores recorded for this student yet.
+                </div>
+              )}
+              {academics.remarks.length > 0 && (
+                <div className="space-y-2 border-t border-[var(--tf-border-subtle)] pt-3">
+                  <h3 className="text-xs font-bold uppercase text-[var(--tf-navy-800)]">Approved Parent-Visible Remarks</h3>
+                  {academics.remarks.map((rem) => (
+                    <div key={rem.id} className="rounded-lg bg-[var(--tf-blue-50)] px-3 py-2 text-xs text-[var(--tf-text-primary)]">
+                      {rem.title}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
