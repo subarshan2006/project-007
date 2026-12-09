@@ -183,6 +183,9 @@ public class TenantService {
         if (StringUtils.hasText(command.attendanceLeavePolicy())) {
             settings.setAttendanceLeavePolicy(normalizeLeavePolicy(command.attendanceLeavePolicy()));
         }
+        if (command.whatsappEnabled() != null) {
+            settings.setWhatsappEnabled(command.whatsappEnabled());
+        }
 
         if (tenant.getNormalizedName() != null && tenant.getNormalizedPhone() != null
                 && tenantRepository.existsByNormalizedNameAndNormalizedPhoneAndIdNot(
@@ -378,6 +381,7 @@ public class TenantService {
         map.put("currencyCode", settings.getCurrencyCode());
         map.put("attendanceLatePolicy", settings.getAttendanceLatePolicy());
         map.put("attendanceLeavePolicy", settings.getAttendanceLeavePolicy());
+        map.put("whatsappEnabled", settings.isWhatsappEnabled());
         return map;
     }
 
@@ -402,7 +406,8 @@ public class TenantService {
             String timezone,
             String currencyCode,
             String attendanceLatePolicy,
-            String attendanceLeavePolicy
+            String attendanceLeavePolicy,
+            Boolean whatsappEnabled
     ) {
         public UpdateCentreCommand(
                 String name,
@@ -413,7 +418,22 @@ public class TenantService {
                 String timezone,
                 String currencyCode
         ) {
-            this(name, ownerName, contactEmail, phone, address, timezone, currencyCode, null, null);
+            this(name, ownerName, contactEmail, phone, address, timezone, currencyCode, null, null, null);
+        }
+
+        public UpdateCentreCommand(
+                String name,
+                String ownerName,
+                String contactEmail,
+                String phone,
+                String address,
+                String timezone,
+                String currencyCode,
+                String attendanceLatePolicy,
+                String attendanceLeavePolicy
+        ) {
+            this(name, ownerName, contactEmail, phone, address, timezone, currencyCode,
+                    attendanceLatePolicy, attendanceLeavePolicy, null);
         }
     }
 }

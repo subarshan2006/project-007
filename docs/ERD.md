@@ -285,7 +285,25 @@ erDiagram
   - `attendance_corrections` (`old_status`, `new_status`, `old_remarks`, `new_remarks`, `actor_user_id`, `reason`, `alert_superseded`, `corrected_at`).
 - **Transactional Outbox Integration:** `ATTENDANCE_ABSENT_FINALIZED` events in `outbox_events` are inserted **only** on session finalization (never drafts); post-finalization corrections cancelling an `ABSENT` record supersede `PENDING` outbox rows (`CANCELLED`) and record `ATTENDANCE_ABSENT_SUPERSEDED`.
 
-## 7. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 7. Sprint 6 WhatsApp Notifications & Webhook Schema (`V8__sprint6_whatsapp_notifications_schema.sql`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ notification_templates : "configures"
+    notification_templates ||--o{ notifications : "renders"
+    students ||--o{ notifications : "targets"
+    guardians ||--o{ notifications : "notifies"
+    notifications ||--o{ notification_attempts : "logs retries"
+```
+
+- **Tables Added (`V8`):**
+  - `notification_templates` (`code`, `provider_template_name`, `language_code`, `event_type`, `body_template`, `approval_status` in `DRAFT`/`PENDING_APPROVAL`/`APPROVED`/`REJECTED`, `active`, `UNIQUE (tenant_id, code, language_code)`).
+  - `notifications` (channel `WHATSAPP`, 7 lifecycle states `PENDING`, `QUEUED`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`, `@Version` optimistic lock, `failure_code`, `failure_reason`, `retry_count`, `max_retries`, `next_attempt_at`, `provider_message_id`, composite `(tenant_id, student_id)` and `(tenant_id, guardian_id)` FKs).
+  - `notification_attempts` (per-attempt audit history: `attempt_number`, `outcome`, `http_status`, `provider_message_id`, `error_code`, `error_message`).
+  - `webhook_events` (`provider`, `provider_event_key`, `provider_message_id`, `event_status`, `signature_valid`, `raw_payload`, `processed`).
+- **Idempotency & Integrity Indexes:** `uq_notifications_outbox_event_guardian` (partial unique on `(source_outbox_event_id, guardian_id)`), `uq_notifications_outbox_event_no_guardian`, `uq_notifications_provider_message_id`, and `uq_webhook_events_provider_key` (`UNIQUE (provider, provider_event_key)`).
+
+## 8. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
@@ -301,14 +319,15 @@ erDiagram
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 8. Flyway Migration & Rollback Considerations
+## 9. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 3 (`V5`) in non-production environments, clean rollback drops `class_sessions`, `holidays`, `class_schedules`, `batch_students`, `tutor_batch_assignments`, `batches`, and `tutor_profiles` in reverse FK order.
+  4. For Sprint 6 (`V8`) in non-production environments, clean rollback drops `webhook_events`, `notification_attempts`, `notifications`, and `notification_templates` in reverse FK order.
+  5. For Sprint 3 (`V5`) in non-production environments, clean rollback drops `class_sessions`, `holidays`, `class_schedules`, `batch_students`, `tutor_batch_assignments`, `batches`, and `tutor_profiles` in reverse FK order.
   5. For Sprint 2 (`V4`) in non-production environments, clean rollback drops `student_guardians`, `guardians`, and `students` in reverse FK order.
   5. For Sprint 1 (`V3`) in non-production environments, clean rollback drops `auth_tokens`, `auth_sessions`, `uq_users_email_lower`, `uq_tenants_name_phone`, `uq_tenants_code_lower`, and the added `tenants` columns before rolling back `V2`/`V1`.
   6. For Sprint 0 initial setup (`V1` + `V2`), clean rollback in non-production environments drops the 12 foundation tables in reverse FK dependency order (`background_job_logs`, `outbox_events`, `idempotency_records`, `audit_logs`, `user_roles`, `role_permissions`, `permissions`, `roles`, `tenant_memberships`, `users`, `tenant_settings`, `tenants`).

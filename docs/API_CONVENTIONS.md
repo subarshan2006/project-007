@@ -104,4 +104,15 @@ List endpoints return `PageResponse<T>`:
   - `GET /api/v1/attendance/history/daily?date=YYYY-MM-DD`, `GET /api/v1/attendance/history/batches/{batchId}`, `GET /api/v1/attendance/history/students/{studentId}`.
   - `PATCH /api/v1/centre` supports configurable `attendanceLatePolicy` (`COUNT_AS_PRESENT`, `HALF_DAY`, `COUNT_AS_ABSENT`) and `attendanceLeavePolicy` (`EXCLUDE_FROM_ABSENCE`, `COUNT_AS_ABSENT`).
 
+## 11. Sprint 6 WhatsApp Automation & Webhooks Contract
+- **Template & Delivery Management Endpoints (Admin RBAC):**
+  - `GET /api/v1/notifications/templates` (`CENTRE_MANAGE`, `SETTINGS_MANAGE`, or `ATTENDANCE_VIEW_ALL`) — lists centre templates and ensures default `ABSENT_ALERT_V1` (`APPROVED`) exists.
+  - `POST /api/v1/notifications/templates`, `PATCH /api/v1/notifications/templates/{templateId}` (`CENTRE_MANAGE` or `SETTINGS_MANAGE`) — create and approve/reject templates (`DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`).
+  - `GET /api/v1/notifications?status=&studentId=&page=0&size=20` (`CENTRE_MANAGE`, `SETTINGS_MANAGE`, or `ATTENDANCE_VIEW_ALL`) — returns `whatsappEnabled`, 7-state counts (`PENDING`, `QUEUED`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`), filtered notification items, failure reasons, and `attempts` history.
+  - `POST /api/v1/notifications/dispatch-now`, `POST /api/v1/notifications/{notificationId}/retry` (`CENTRE_MANAGE` or `SETTINGS_MANAGE`) — drains centre outbox/retry queue asynchronously and re-evaluates fixed failures (consent, phone, approved template) for retry.
+- **Public Verified Webhook Endpoints (`/api/v1/webhooks/whatsapp`):**
+  - `GET /api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...` — verifies configured challenge token (`200` echo or `403 FORBIDDEN`).
+  - `POST /api/v1/webhooks/whatsapp` — validates constant-time `X-Hub-Signature-256` HMAC-SHA256 signature against raw payload (`401 UNAUTHORIZED` on mismatch), deduplicates by `(provider, provider_event_key)` (`webhook_events`), and progresses delivery states forward without regressive downgrades (`SENT -> DELIVERED -> READ` or `FAILED`).
+- **Server-Side Secret Boundary:** WhatsApp Cloud API credentials (`accessToken`, `phoneNumberId`, `appSecret`, `verifyToken`) reside exclusively in server environment/configuration (`WhatsAppProperties`) and are never exposed in REST payloads or frontend bundles.
+
 
