@@ -18,6 +18,8 @@ public interface StudentRepository extends JpaRepository<Student, UUID>, JpaSpec
 
     List<Student> findByTenantIdAndIdIn(UUID tenantId, Collection<UUID> ids);
 
+    List<Student> findByTenantIdOrderByFullNameAsc(UUID tenantId);
+
     List<Student> findByTenantIdAndStatusAndJoiningDateLessThanEqualOrderByFullNameAsc(
             UUID tenantId,
             StudentStatus status,

@@ -62,7 +62,13 @@ export const ADMIN_NAV: NavItem[] = [
     sprint: 'S7',
     requiredAnyPermission: ['FEES_VIEW_ALL', 'FEES_MANAGE', 'PAYMENT_RECORD', 'PAYMENT_ADJUST'],
   },
-  { id: 'reports', label: 'Reports & Exports', icon: BarChart3, sprint: 'S8' },
+  {
+    id: 'reports',
+    label: 'Reports & Exports',
+    icon: BarChart3,
+    sprint: 'S8',
+    requiredAnyPermission: ['REPORTS_VIEW_ALL', 'REPORTS_VIEW_ASSIGNED'],
+  },
   { id: 'academics', label: 'Academics & AI', icon: BookOpen, sprint: 'S9' },
   {
     id: 'settings',
@@ -98,7 +104,13 @@ export const TUTOR_NAV: NavItem[] = [
     requiredAnyPermission: ['FEES_VIEW_ALL', 'FEES_MANAGE', 'PAYMENT_RECORD', 'PAYMENT_ADJUST'],
   },
   { id: 'academics', label: 'Tests & Remarks', icon: BookOpen, sprint: 'S9' },
-  { id: 'reports', label: 'Batch Reports', icon: BarChart3, sprint: 'S8' },
+  {
+    id: 'reports',
+    label: 'Batch Reports',
+    icon: BarChart3,
+    sprint: 'S8',
+    requiredAnyPermission: ['REPORTS_VIEW_ALL', 'REPORTS_VIEW_ASSIGNED'],
+  },
 ];
 
 export function AppShell({
