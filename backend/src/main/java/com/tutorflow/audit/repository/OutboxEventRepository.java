@@ -49,4 +49,6 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
             UUID tenantId,
             String eventType
     );
+
+    long countByTenantIdAndStatus(UUID tenantId, OutboxStatus status);
 }

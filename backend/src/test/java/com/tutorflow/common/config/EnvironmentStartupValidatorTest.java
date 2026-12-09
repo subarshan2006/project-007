@@ -135,4 +135,49 @@ class EnvironmentStartupValidatorTest {
 
         assertThatCode(validator::afterPropertiesSet).doesNotThrowAnyException();
     }
+
+    @Test
+    void rejectsWildcardCorsOriginInProd() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("spring.datasource.url", "jdbc:postgresql://db:5432/tutorflow")
+                .withProperty("spring.datasource.username", "tutorflow");
+        env.setActiveProfiles("prod");
+
+        EnvironmentStartupValidator validator = new EnvironmentStartupValidator(
+                env,
+                new TutorFlowProperties(
+                        new TutorFlowProperties.Security(VALID_SECRET, 30),
+                        new TutorFlowProperties.Cors(List.of("*")),
+                        new TutorFlowProperties.Startup(true)
+                )
+        );
+
+        assertThatThrownBy(validator::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("wildcard CORS");
+    }
+
+    @Test
+    void rejectsPlaceholderWhatsappConfigInCloudApiProd() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("spring.datasource.url", "jdbc:postgresql://db:5432/tutorflow")
+                .withProperty("spring.datasource.username", "tutorflow")
+                .withProperty("tutorflow.whatsapp.mode", "CLOUD_API")
+                .withProperty("tutorflow.whatsapp.app-secret", "dev-whatsapp-webhook-secret")
+                .withProperty("tutorflow.whatsapp.access-token", "");
+        env.setActiveProfiles("prod");
+
+        EnvironmentStartupValidator validator = new EnvironmentStartupValidator(
+                env,
+                new TutorFlowProperties(
+                        new TutorFlowProperties.Security(VALID_SECRET, 30),
+                        new TutorFlowProperties.Cors(List.of("https://app.tutorflow.app")),
+                        new TutorFlowProperties.Startup(true)
+                )
+        );
+
+        assertThatThrownBy(validator::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("CLOUD_API");
+    }
 }

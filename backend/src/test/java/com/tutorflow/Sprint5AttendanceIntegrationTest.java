@@ -179,8 +179,9 @@ class Sprint5AttendanceIntegrationTest extends AbstractPostgresIntegrationTest {
                 .andExpect(jsonPath("$.absentOutboxEventsQueued").value(0));
 
         Long outboxBeforeFinalize = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'ATTENDANCE_ABSENT_FINALIZED'",
-                Long.class
+                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'ATTENDANCE_ABSENT_FINALIZED' AND aggregate_id IN (SELECT id::text FROM attendance_records WHERE class_session_id = ?)",
+                Long.class,
+                mainSessionId
         );
         assertThat(outboxBeforeFinalize).isZero();
 

@@ -91,5 +91,23 @@ public class EnvironmentStartupValidator implements InitializingBean {
                 && authProperties.exposeDevTokens()) {
             throw new IllegalStateException("Production startup aborted: expose-dev-tokens must be false in production.");
         }
+
+        if (activeProfiles.contains("prod")) {
+            if (properties.cors() != null && properties.cors().allowedOrigins() != null
+                    && properties.cors().allowedOrigins().stream().anyMatch("*"::equals)) {
+                throw new IllegalStateException("Production startup aborted: wildcard CORS origin '*' is forbidden.");
+            }
+            String waMode = environment.getProperty("tutorflow.whatsapp.mode", "SANDBOX");
+            if ("CLOUD_API".equalsIgnoreCase(waMode)) {
+                String appSecret = environment.getProperty("tutorflow.whatsapp.app-secret", "");
+                String accessToken = environment.getProperty("tutorflow.whatsapp.access-token", "");
+                if (!StringUtils.hasText(appSecret) || appSecret.contains("dev-whatsapp-webhook-secret")
+                        || !StringUtils.hasText(accessToken)) {
+                    throw new IllegalStateException(
+                            "Production startup aborted: CLOUD_API mode requires live TUTORFLOW_WHATSAPP_APP_SECRET and TUTORFLOW_WHATSAPP_ACCESS_TOKEN."
+                    );
+                }
+            }
+        }
     }
 }

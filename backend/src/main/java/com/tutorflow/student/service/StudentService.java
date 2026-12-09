@@ -459,6 +459,48 @@ public class StudentService {
     }
 
     @Transactional
+    public StudentDtos.StudentDto anonymizeStudent(UUID studentId, String reason) {
+        TenantContext context = requireContext();
+        UUID tenantId = context.tenantId();
+        Student student = requireStudent(studentId, tenantId);
+
+        Map<String, Object> before = snapshot(student);
+        String shortTag = student.getId().toString().substring(0, 8);
+        student.setFullName("Anonymized Student " + shortTag);
+        student.setSchoolName(null);
+        student.setDateOfBirth(null);
+        student.setStatus(StudentStatus.ARCHIVED);
+        if (student.getArchivedAt() == null) {
+            student.setArchivedAt(clock.instant());
+        }
+        student.setNotes(StringUtils.hasText(reason)
+                ? "PII anonymized: " + reason.trim()
+                : "PII anonymized per privacy retention request.");
+        Student saved = studentRepository.save(student);
+
+        List<StudentGuardian> guardianLinks =
+                studentGuardianRepository.findByTenantIdAndStudentIdOrderByPrimaryContactDescCreatedAtAsc(tenantId, studentId);
+        if (!guardianLinks.isEmpty()) {
+            studentGuardianRepository.deleteAll(guardianLinks);
+        }
+
+        auditRecorder.record(
+                tenantId,
+                context.userId(),
+                "STUDENT_PII_ANONYMIZED",
+                "STUDENT",
+                saved.getId().toString(),
+                before,
+                Map.of(
+                        "status", StudentStatus.ARCHIVED.name(),
+                        "unlinkedGuardians", guardianLinks.size(),
+                        "ledgerPreserved", true
+                )
+        );
+        return StudentDtos.StudentDto.from(saved, List.of());
+    }
+
+    @Transactional
     public StudentDtos.StudentDto rejoinStudent(UUID studentId, LocalDate rejoinDate, String reason) {
         TenantContext context = requireContext();
         UUID tenantId = context.tenantId();
