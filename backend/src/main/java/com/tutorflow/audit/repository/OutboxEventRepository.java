@@ -1,6 +1,7 @@
 package com.tutorflow.audit.repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,6 +13,28 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> {
     List<OutboxEvent> findByStatusAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(
             OutboxStatus status,
+            Instant threshold,
+            Pageable pageable
+    );
+
+    List<OutboxEvent> findByStatusAndEventTypeInAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(
+            OutboxStatus status,
+            Collection<String> eventTypes,
+            Instant threshold,
+            Pageable pageable
+    );
+
+    List<OutboxEvent> findByTenantIdAndStatusAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(
+            UUID tenantId,
+            OutboxStatus status,
+            Instant threshold,
+            Pageable pageable
+    );
+
+    List<OutboxEvent> findByTenantIdAndStatusAndEventTypeInAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(
+            UUID tenantId,
+            OutboxStatus status,
+            Collection<String> eventTypes,
             Instant threshold,
             Pageable pageable
     );

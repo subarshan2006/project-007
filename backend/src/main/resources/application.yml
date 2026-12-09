@@ -71,5 +71,15 @@ tutorflow:
       window-seconds: 900
   cors:
     allowed-origins: ${TUTORFLOW_CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  whatsapp:
+    mode: ${TUTORFLOW_WHATSAPP_MODE:SANDBOX}
+    api-base-url: ${TUTORFLOW_WHATSAPP_API_BASE_URL:https://graph.facebook.com/v21.0}
+    phone-number-id: ${TUTORFLOW_WHATSAPP_PHONE_NUMBER_ID:dev-phone-number-id}
+    access-token: ${TUTORFLOW_WHATSAPP_ACCESS_TOKEN:}
+    app-secret: ${TUTORFLOW_WHATSAPP_APP_SECRET:dev-whatsapp-webhook-secret}
+    verify-token: ${TUTORFLOW_WHATSAPP_VERIFY_TOKEN:tutorflow-dev-verify-token}
+    scheduler-enabled: ${TUTORFLOW_WHATSAPP_SCHEDULER_ENABLED:true}
+    max-retries: 3
+    base-retry-delay-seconds: 30
   startup:
     fail-on-missing-env: true

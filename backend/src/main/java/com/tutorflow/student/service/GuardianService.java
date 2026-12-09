@@ -440,6 +440,40 @@ public class GuardianService {
         return result;
     }
 
+    @Transactional(readOnly = true)
+    public List<GuardianMessagingTarget> findMessagingTargetsForStudent(UUID tenantId, UUID studentId) {
+        List<StudentGuardian> links = studentGuardianRepository
+                .findByTenantIdAndStudentIdOrderByPrimaryContactDescCreatedAtAsc(tenantId, studentId);
+        if (links.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> guardianIds = links.stream().map(StudentGuardian::getGuardianId).toList();
+        Map<UUID, Guardian> guardianMap = guardianRepository.findByTenantIdAndIdIn(tenantId, guardianIds)
+                .stream()
+                .collect(Collectors.toMap(Guardian::getId, g -> g));
+
+        List<GuardianMessagingTarget> targets = new ArrayList<>(links.size());
+        for (StudentGuardian link : links) {
+            Guardian g = guardianMap.get(link.getGuardianId());
+            if (g != null) {
+                targets.add(new GuardianMessagingTarget(
+                        g.getId(),
+                        g.getFullName(),
+                        g.getPrimaryPhone(),
+                        g.getNormalizedPrimaryPhone(),
+                        g.isWhatsappEnabled(),
+                        g.getWhatsappNumber(),
+                        g.getConsentStatus(),
+                        g.getStatus(),
+                        g.getPreferredLanguage(),
+                        link.isPrimaryContact(),
+                        link.isReceivesNotifications()
+                ));
+            }
+        }
+        return targets;
+    }
+
     private static TenantContext requireContext() {
         return TenantContextHolder.get()
                 .orElseThrow(() -> new IllegalStateException("Authenticated tenant context is missing."));
@@ -498,6 +532,21 @@ public class GuardianService {
             GuardianRelationship relationship,
             Boolean primaryContact,
             Boolean receivesNotifications
+    ) {
+    }
+
+    public record GuardianMessagingTarget(
+            UUID guardianId,
+            String fullName,
+            String primaryPhone,
+            String normalizedPrimaryPhone,
+            boolean whatsappEnabled,
+            String whatsappNumber,
+            GuardianConsentStatus consentStatus,
+            GuardianStatus status,
+            String preferredLanguage,
+            boolean primaryContact,
+            boolean receivesNotifications
     ) {
     }
 }

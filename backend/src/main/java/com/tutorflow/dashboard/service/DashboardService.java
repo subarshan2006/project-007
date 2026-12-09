@@ -14,6 +14,8 @@ import com.tutorflow.batch.service.BatchService;
 import com.tutorflow.batch.service.TutorDirectoryService;
 import com.tutorflow.common.tenant.TenantContext;
 import com.tutorflow.common.tenant.TenantContextHolder;
+import com.tutorflow.notification.service.NotificationDtos;
+import com.tutorflow.notification.service.NotificationService;
 import com.tutorflow.student.domain.StudentStatus;
 import com.tutorflow.student.repository.StudentRepository;
 import com.tutorflow.tenant.service.TenantProfileDto;
@@ -35,6 +37,7 @@ public class DashboardService {
     private final BatchService batchService;
     private final TutorDirectoryService tutorDirectoryService;
     private final TimetableService timetableService;
+    private final NotificationService notificationService;
     private final AuditRecorder auditRecorder;
     private final Clock clock;
 
@@ -44,6 +47,7 @@ public class DashboardService {
             BatchService batchService,
             TutorDirectoryService tutorDirectoryService,
             TimetableService timetableService,
+            NotificationService notificationService,
             AuditRecorder auditRecorder,
             Clock clock
     ) {
@@ -52,6 +56,7 @@ public class DashboardService {
         this.batchService = batchService;
         this.tutorDirectoryService = tutorDirectoryService;
         this.timetableService = timetableService;
+        this.notificationService = notificationService;
         this.auditRecorder = auditRecorder;
         this.clock = clock;
     }
@@ -109,6 +114,9 @@ public class DashboardService {
                 .findTenantAuditLogs(tenantId, 0, 8)
                 .items();
 
+        NotificationDtos.DeliveryStatusCounts notifCounts = notificationService.computeStatusCounts(tenantId);
+        int queuedAlerts = (int) (notifCounts.pending() + notifCounts.queued());
+
         return new AdminDashboardDto(
                 new CentreSummary(centre.id(), centre.code(), centre.name(), centre.currencyCode(), centre.timezone()),
                 new StudentStats(totalStudents, activeStudents, inactiveStudents, archivedStudents),
@@ -126,7 +134,7 @@ public class DashboardService {
                 new AdminHooks(
                         new AttendanceHook("Sprint 5", pendingAttendanceCount, todayClasses.size(), true),
                         new FeeHook("Sprint 7", centre.currencyCode(), 0, "0.00", false),
-                        new NotificationHook("Sprint 6", 0, false)
+                        new NotificationHook("Sprint 6", queuedAlerts, true)
                 ),
                 recentActivity
         );

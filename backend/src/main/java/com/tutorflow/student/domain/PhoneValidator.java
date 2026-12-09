@@ -1,6 +1,7 @@
 package com.tutorflow.student.domain;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import com.tutorflow.common.error.ApiException;
@@ -30,6 +31,14 @@ public final class PhoneValidator {
             return null;
         }
         return validateAndNormalize(rawPhone, fieldName);
+    }
+
+    public static Optional<String> tryNormalize(String rawPhone) {
+        if (!StringUtils.hasText(rawPhone)) {
+            return Optional.empty();
+        }
+        String stripped = rawPhone.trim().replaceAll("[\\s\\-().]", "");
+        return PHONE_PATTERN.matcher(stripped).matches() ? Optional.of(stripped) : Optional.empty();
     }
 
     private static String validateAndNormalize(String rawPhone, String fieldName) {

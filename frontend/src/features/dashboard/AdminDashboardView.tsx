@@ -296,7 +296,13 @@ export function AdminDashboardView({
               <div className="mt-1 text-lg font-bold text-[var(--tf-navy-900)]">
                 {dashboard?.hooks.notifications.queuedCount ?? 0} queued
               </div>
-              <div className="text-[11px] text-[var(--tf-text-muted)]">Sprint 6 Hook</div>
+              <button
+                type="button"
+                onClick={() => onNavigate('whatsapp')}
+                className="text-[11px] font-semibold text-[var(--tf-blue-700)] hover:underline"
+              >
+                Open WhatsApp Logs
+              </button>
             </div>
           </div>
         </section>

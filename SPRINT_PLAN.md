@@ -71,7 +71,7 @@
 | **3** | Batch & timetable management | 2 weeks | Scheduled class sessions | `[x] Complete` | [SPRINT_3_AUDIT.md](./docs/audits/SPRINT_3_AUDIT.md) |
 | **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[x] Complete` | [SPRINT_4_AUDIT.md](./docs/audits/SPRINT_4_AUDIT.md) |
 | **5** | Attendance management | 2 weeks | Reliable attendance | `[x] Complete` | [SPRINT_5_AUDIT.md](./docs/audits/SPRINT_5_AUDIT.md) |
-| **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[ ] Not Started` | `Pending` |
+| **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[x] Complete` | [SPRINT_6_AUDIT.md](./docs/audits/SPRINT_6_AUDIT.md) |
 | **7** | Fee & payment management | 2 weeks | Financial tracking | `[ ] Not Started` | `Pending` |
 | **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[ ] Not Started` | `Pending` |
 | **9** | Academic & advanced features | 2 weeks | Expanded management | `[ ] Not Started` | `Pending` |
@@ -83,7 +83,7 @@
 
 - [ ] **Billing Policy:** Decide whether fees are per student, per batch, per subject, or a combination; define mid-month admission/exit and holidays policy.
 - [x] **Attendance Policy:** Decided & implemented in Sprint 5 — `LEAVE` defaults to excluded from attendance % (`EXCLUDE_FROM_ABSENCE`, configurable to `COUNT_AS_ABSENT`), and `LATE` defaults to counted as present (`COUNT_AS_PRESENT`, configurable to `HALF_DAY` or `COUNT_AS_ABSENT`) per tuition centre via `tenant_settings`.
-- [ ] **Guardian Messaging:** Define consent capture, primary-recipient rules, opt-out handling, and approved WhatsApp templates.
+- [x] **Guardian Messaging:** Decided & implemented in Sprints 2 & 6 — consent tracked with timestamp & source (`OPTED_IN` required); primary recipient selected by (`primaryContact DESC`, `createdAt ASC`) among `ACTIVE` guardians with `receivesNotifications = true`, `whatsappEnabled = true`, `OPTED_IN`, and valid phone, automatically falling back to eligible secondary guardian; explicit approved template management (`ABSENT_ALERT_V1` default) and immutable delivery/attempt logging.
 - [x] **Tutor Permissions:** Decided & implemented in Sprint 4 — owners can delegate specific capabilities (`STUDENT_REGISTER`, `ATTENDANCE_CORRECT`, `PAYMENT_RECORD`, etc.) to tutors via `user_permission_overrides` without granting Admin Mode access.
 - [ ] **Centre Subscription Model:** Plan future SaaS subscription and usage limits, keeping platform billing strictly separate from tuition fee accounting.
 - [ ] **Data Lifecycle:** Define archival, retention, export, deletion, and account suspension policies for student and guardian records.
@@ -235,24 +235,24 @@
 **Duration:** 2 weeks | **Focus:** Send and track approved attendance notifications to eligible guardians.
 
 #### Implementation Tasks
-- [ ] Integrate official WhatsApp Business Platform / Cloud API using server-side credentials.
-- [ ] Configure approved templates and guardian opt-in/consent management.
-- [ ] Create notification records from finalized absent attendance events (via outbox/durable queue).
-- [ ] Queue notifications and process asynchronously without blocking attendance saves.
-- [ ] Track states: `pending`, `queued`, `sent`, `delivered`, `read` (if provided), `failed`, `cancelled`.
-- [ ] Process provider webhooks with signature verification and idempotency.
-- [ ] Retry eligible transient errors with backoff; expose delivery status dashboard to Admin.
+- [x] Integrate official WhatsApp Business Platform / Cloud API using server-side credentials.
+- [x] Configure approved templates and guardian opt-in/consent management.
+- [x] Create notification records from finalized absent attendance events (via outbox/durable queue).
+- [x] Queue notifications and process asynchronously without blocking attendance saves.
+- [x] Track states: `pending`, `queued`, `sent`, `delivered`, `read` (if provided), `failed`, `cancelled`.
+- [x] Process provider webhooks with signature verification and idempotency.
+- [x] Retry eligible transient errors with backoff; expose delivery status dashboard to Admin.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Invalid phone number; no WhatsApp account; no consent; multiple guardians; guardian preferences; parent with siblings.
-- [ ] Duplicate event; duplicate webhook; rate limit; provider outage; unapproved template; expired credentials; retry exhaustion.
-- [ ] Attendance corrected from Absent to Present after alert queued; worker crashes mid-batch.
+- [x] Invalid phone number; no WhatsApp account; no consent; multiple guardians; guardian preferences; parent with siblings.
+- [x] Duplicate event; duplicate webhook; rate limit; provider outage; unapproved template; expired credentials; retry exhaustion.
+- [x] Attendance corrected from Absent to Present after alert queued; worker crashes mid-batch.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Attendance save independent of WhatsApp availability; zero duplicate sends on retries; provider statuses recorded accurately; consent checked; failed messages visible; secrets server-side only.
 - **Deliverables:** WhatsApp integration; template config; notification queue/outbox; webhook handler; delivery dashboard; retry tests.
 
-> **Milestone 3 (After Sprint 6):** Usable attendance and WhatsApp absent-alert workflow.
+> **Milestone 3 (After Sprint 6):** ✅ Completed — Usable attendance and WhatsApp absent-alert workflow.
 
 ---
 

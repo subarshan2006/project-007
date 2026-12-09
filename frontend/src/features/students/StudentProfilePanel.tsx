@@ -770,6 +770,38 @@ export function StudentProfilePanel({
                   WhatsApp messages sent: {communications.notificationsCount}.
                 </p>
               </div>
+              {communications.messages.length > 0 ? (
+                <div className="space-y-2">
+                  {communications.messages.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] px-3 py-2 text-xs"
+                    >
+                      <span className="text-[var(--tf-text-primary)]">{item.title}</span>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge
+                          tone={
+                            item.status.startsWith('DELIVERED') || item.status.startsWith('READ')
+                              ? 'present'
+                              : item.status.startsWith('FAILED')
+                                ? 'absent'
+                                : item.status.startsWith('CANCELLED')
+                                  ? 'neutral'
+                                  : 'finalized'
+                          }
+                        >
+                          {item.status}
+                        </StatusBadge>
+                        <span className="font-mono text-[var(--tf-text-muted)]">{item.timestamp}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-[var(--tf-border-input)] py-4 text-center text-xs text-[var(--tf-text-muted)]">
+                  No WhatsApp alerts have been recorded for this student yet.
+                </div>
+              )}
               <div className="border-t border-[var(--tf-border-subtle)] pt-4">
                 <h3 className="text-sm font-semibold text-[var(--tf-navy-800)]">
                   Student Lifecycle & Audit History ({lifecycleHistory.length})

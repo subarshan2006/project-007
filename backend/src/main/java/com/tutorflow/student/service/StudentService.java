@@ -62,6 +62,7 @@ public class StudentService {
     private final IdempotencyService idempotencyService;
     private final ObjectProvider<StudentBatchTabPort> batchTabPortProvider;
     private final ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider;
+    private final ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider;
     private final Clock clock;
 
     public StudentService(
@@ -74,6 +75,7 @@ public class StudentService {
             IdempotencyService idempotencyService,
             ObjectProvider<StudentBatchTabPort> batchTabPortProvider,
             ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider,
+            ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider,
             Clock clock
     ) {
         this.studentRepository = studentRepository;
@@ -85,6 +87,7 @@ public class StudentService {
         this.idempotencyService = idempotencyService;
         this.batchTabPortProvider = batchTabPortProvider;
         this.attendanceTabPortProvider = attendanceTabPortProvider;
+        this.communicationTabPortProvider = communicationTabPortProvider;
         this.clock = clock;
     }
 
@@ -274,7 +277,17 @@ public class StudentService {
         if (studentIds == null || studentIds.isEmpty()) {
             return Map.of();
         }
-        UUID tenantId = TenantContextHolder.requireTenantId();
+        return findStudentBriefsForTenant(TenantContextHolder.requireTenantId(), studentIds);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, StudentDtos.StudentBrief> findStudentBriefsForTenant(
+            UUID tenantId,
+            Collection<UUID> studentIds
+    ) {
+        if (tenantId == null || studentIds == null || studentIds.isEmpty()) {
+            return Map.of();
+        }
         return studentRepository.findByTenantIdAndIdIn(tenantId, studentIds).stream()
                 .collect(Collectors.toMap(Student::getId, StudentDtos.StudentBrief::from));
     }
@@ -490,6 +503,13 @@ public class StudentService {
                 ? attendanceTabPort.buildAttendanceTabForStudent(tenantId, studentId)
                 : new StudentDtos.AttendanceTabSection("Sprint 5", 0, 0, 0, 0, 0, List.of());
 
+        StudentCommunicationTabPort communicationTabPort = communicationTabPortProvider != null
+                ? communicationTabPortProvider.getIfAvailable()
+                : null;
+        StudentDtos.CommunicationTabSection communicationTab = communicationTabPort != null
+                ? communicationTabPort.buildCommunicationTabForStudent(tenantId, studentId)
+                : new StudentDtos.CommunicationTabSection("Sprint 6", 0, List.of());
+
         return new StudentDtos.StudentProfileResponse(
                 studentDto,
                 guardians,
@@ -505,7 +525,7 @@ public class StudentService {
                         List.of()
                 ),
                 new StudentDtos.AcademicTabSection("Sprint 9", 0, List.of(), List.of()),
-                new StudentDtos.CommunicationTabSection("Sprint 6", 0, List.of())
+                communicationTab
         );
     }
 
