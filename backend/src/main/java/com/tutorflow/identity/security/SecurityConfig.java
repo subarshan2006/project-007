@@ -61,19 +61,24 @@ public class SecurityConfig {
                 objectMapper
         );
         boolean devProfileActive = environment.acceptsProfiles(Profiles.of("dev"));
+        boolean prodProfileActive = environment.acceptsProfiles(Profiles.of("prod"));
 
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .headers(headers -> headers
+                        .contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'"))
+                        .frameOptions(frame -> frame.deny())
+                        .referrerPolicy(ref -> ref.policy(
+                                org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN
+                        ))
+                )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(
                             "/actuator/health",
                             "/actuator/health/**",
                             "/api/v1/system/health",
-                            "/swagger-ui.html",
-                            "/swagger-ui/**",
-                            "/v3/api-docs/**",
                             "/api/v1/auth/register-centre",
                             "/api/v1/auth/activate",
                             "/api/v1/auth/activate/resend",
@@ -83,6 +88,9 @@ public class SecurityConfig {
                             "/api/v1/auth/password-reset/confirm",
                             "/api/v1/webhooks/whatsapp"
                     ).permitAll();
+                    if (!prodProfileActive) {
+                        auth.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll();
+                    }
                     if (devProfileActive) {
                         auth.requestMatchers("/api/v1/dev/auth-inbox").permitAll();
                     }

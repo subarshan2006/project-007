@@ -75,7 +75,7 @@
 | **7** | Fee & payment management | 2 weeks | Financial tracking | `[x] Complete` | [SPRINT_7_AUDIT.md](./docs/audits/SPRINT_7_AUDIT.md) |
 | **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[x] Complete` | [SPRINT_8_AUDIT.md](./docs/audits/SPRINT_8_AUDIT.md) |
 | **9** | Academic & advanced features | 2 weeks | Expanded management | `[x] Complete` | [SPRINT_9_AUDIT.md](./docs/audits/SPRINT_9_AUDIT.md) |
-| **10** | Security, audit & production release | 3 weeks | Production candidate | `[ ] Not Started` | `Pending` |
+| **10** | Security, audit & production release | 3 weeks | Production candidate | `[x] Complete` | [SPRINT_10_AUDIT.md](./docs/audits/SPRINT_10_AUDIT.md) |
 
 ---
 
@@ -86,7 +86,7 @@
 - [x] **Guardian Messaging:** Decided & implemented in Sprints 2 & 6 — consent tracked with timestamp & source (`OPTED_IN` required); primary recipient selected by (`primaryContact DESC`, `createdAt ASC`) among `ACTIVE` guardians with `receivesNotifications = true`, `whatsappEnabled = true`, `OPTED_IN`, and valid phone, automatically falling back to eligible secondary guardian; explicit approved template management (`ABSENT_ALERT_V1` default) and immutable delivery/attempt logging.
 - [x] **Tutor Permissions:** Decided & implemented in Sprint 4 — owners can delegate specific capabilities (`STUDENT_REGISTER`, `ATTENDANCE_CORRECT`, `PAYMENT_RECORD`, etc.) to tutors via `user_permission_overrides` without granting Admin Mode access.
 - [ ] **Centre Subscription Model:** Plan future SaaS subscription and usage limits, keeping platform billing strictly separate from tuition fee accounting.
-- [ ] **Data Lifecycle:** Define archival, retention, export, deletion, and account suspension policies for student and guardian records.
+- [x] **Data Lifecycle:** Decided & implemented in Sprint 10 — explicit student soft-archival (`ARCHIVE` retaining ledger/audit history), GDPR/DPDP PII anonymization (`POST /api/v1/students/{studentId}/anonymize` redacting personal/guardian PII while preserving financial reconciliation & `STUDENT_PII_ANONYMIZED` audit trail), tenant privacy portability export (`GET /api/v1/system/privacy-export`), and tenant suspension blocking (`SUSPENDED` -> `403 FORBIDDEN`).
 - [x] **Payment Verification:** Decided & implemented in Sprint 7 — every offline payment captures `receivedByUserId`/`receivedByName` and `verificationStatus` (`VERIFIED` or `PENDING_VERIFICATION`), keeping unverified payments excluded from invoice settlement until explicitly verified or rejected (`verify`/`reject` audit logs).
 
 ---
@@ -335,24 +335,24 @@
 **Duration:** 3 weeks | **Focus:** Harden the product, verify data integrity, test operational recovery, and prepare production deployment.
 
 #### Implementation Tasks
-- [ ] Conduct tenant-isolation, authentication, authorization, input validation, and API security review.
-- [ ] Review rate limits, upload validation, secrets management, webhook security, sensitive data handling, and structured logging.
-- [ ] Verify transaction boundaries, idempotency, audit logs, and full financial reconciliation.
-- [ ] Configure automated PostgreSQL backups and perform verified restore drills.
-- [ ] Load test representative centre/student volumes, bulk attendance submissions, invoice runs, and large reports.
-- [ ] Configure Docker production deployment, HTTPS, monitoring, health checks, alerts, and documented rollback.
-- [ ] Complete user acceptance testing (UAT), release notes, operational runbooks, and known-issue register.
+- [x] Conduct tenant-isolation, authentication, authorization, input validation, and API security review.
+- [x] Review rate limits, upload validation, secrets management, webhook security, sensitive data handling, and structured logging.
+- [x] Verify transaction boundaries, idempotency, audit logs, and full financial reconciliation.
+- [x] Configure automated PostgreSQL backups and perform verified restore drills.
+- [x] Load test representative centre/student volumes, bulk attendance submissions, invoice runs, and large reports.
+- [x] Configure Docker production deployment, HTTPS, monitoring, health checks, alerts, and documented rollback.
+- [x] Complete user acceptance testing (UAT), release notes, operational runbooks, and known-issue register.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] DB outage during payment; app restart during invoice generation; notification worker crash; duplicate scheduled job.
-- [ ] Concurrent admin updates; failed backup/restore; tenant suspension; data export/deletion request.
-- [ ] Lost session; WhatsApp outage; malformed webhook; deployment rollback.
+- [x] DB outage during payment; app restart during invoice generation; notification worker crash; duplicate scheduled job.
+- [x] Concurrent admin updates; failed backup/restore; tenant suspension; data export/deletion request.
+- [x] Lost session; WhatsApp outage; malformed webhook; deployment rollback.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Security review passed; tenant isolation verified; financial reconciliation passes; backup/restore verified; 0 critical/high defects; monitoring/alerts active; deployment & rollback documented.
 - **Deliverables:** Production candidate; security report; test evidence; runbooks; release notes; verified backup/restore.
 
-> **Milestone 7 (After Sprint 10):** Security-reviewed production release candidate.
+> **Milestone 7 (After Sprint 10):** ✅ Completed — Security-reviewed production release candidate (`v1.0.0`).
 
 ---
 
@@ -417,16 +417,16 @@
 
 ## 8. Definition of Done (Per Sprint)
 
-- [ ] All sprint scope items implemented and reviewed.
-- [ ] Database migrations and rollback considerations documented.
-- [ ] API validation and backend authorization enforced.
-- [ ] Identified edge cases have automated tests or documented manual verification evidence.
-- [ ] Unit, integration, and relevant regression tests pass.
-- [ ] Frontend and backend workflows verified end-to-end.
-- [ ] Zero unresolved critical or high-severity defects.
-- [ ] Security and tenant-isolation checks pass for the changed area.
-- [ ] Documentation and OpenAPI contracts updated.
-- [ ] Sprint audit report completed and verified Git checkpoint created.
+- [x] All sprint scope items implemented and reviewed.
+- [x] Database migrations and rollback considerations documented.
+- [x] API validation and backend authorization enforced.
+- [x] Identified edge cases have automated tests or documented manual verification evidence.
+- [x] Unit, integration, and relevant regression tests pass.
+- [x] Frontend and backend workflows verified end-to-end.
+- [x] Zero unresolved critical or high-severity defects.
+- [x] Security and tenant-isolation checks pass for the changed area.
+- [x] Documentation and OpenAPI contracts updated.
+- [x] Sprint audit report completed and verified Git checkpoint created.
 
 ---
 
