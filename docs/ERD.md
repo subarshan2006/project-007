@@ -303,7 +303,30 @@ erDiagram
   - `webhook_events` (`provider`, `provider_event_key`, `provider_message_id`, `event_status`, `signature_valid`, `raw_payload`, `processed`).
 - **Idempotency & Integrity Indexes:** `uq_notifications_outbox_event_guardian` (partial unique on `(source_outbox_event_id, guardian_id)`), `uq_notifications_outbox_event_no_guardian`, `uq_notifications_provider_message_id`, and `uq_webhook_events_provider_key` (`UNIQUE (provider, provider_event_key)`).
 
-## 8. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
+## 8. Sprint 7 Fee & Payment Management Schema (`V9__sprint7_fees_payments_schema.sql`)
+
+```mermaid
+erDiagram
+    tenants ||--o{ fee_structures : "configures"
+    batches ||--o{ fee_structures : "optional scope"
+    students ||--o{ student_fee_discounts : "applies"
+    students ||--o{ fee_invoices : "billed"
+    fee_invoices ||--o{ invoice_items : "itemizes"
+    students ||--o{ payments : "pays"
+    payments ||--o{ payment_allocations : "allocates"
+    fee_invoices ||--o{ payment_allocations : "settles"
+    fee_invoices ||--o{ payment_adjustments : "adjusts"
+    fee_invoices ||--o{ fee_reminders : "reminds"
+```
+
+- **Tables Added (`V9`):**
+  - `fee_structures` (`batch_id` nullable for per-batch or centre-wide billing, `billing_frequency`, `amount NUMERIC(12,2)`, `due_day_of_month`, `effective_from`/`effective_to`, `proration_policy` `'FULL_MONTH'|'PRO_RATA_DAILY'`, `late_fee_amount`, `late_fee_grace_days`).
+  - `student_fee_discounts` (`FLAT`, `PERCENTAGE`, `EXEMPTION`, `effective_from`/`effective_to`, composite `(tenant_id, student_id)` FK).
+  - `fee_invoices` & `invoice_items` (decimal money precision, `adjusted_for_holiday`, `original_due_date`, `due_date`, partial unique index `uq_fee_invoices_monthly_student` for idempotent monthly billing, `@Version` optimistic lock).
+  - `payments`, `payment_allocations`, and append-only `payment_adjustments` (`REFUND`, `REVERSAL`, `WAIVER`, `LATE_FEE`, `MANUAL_CREDIT`) enforcing receiver attribution, `PENDING_VERIFICATION`/`VERIFIED`/`REJECTED`, and zero silent deletes.
+  - `fee_reminders` (`UPCOMING`, `DUE_DATE`, `OVERDUE`, `UNIQUE (tenant_id, invoice_id, reminder_type, scheduled_date)`).
+
+## 9. Full 14-Domain Inventory Mapping (Sprints 1–9 Expansion)
 
 | Domain | Sprint Added | Tables / Entities |
 | :--- | :---: | :--- |
@@ -315,18 +338,19 @@ erDiagram
 | Batch & Timetable | 3–5 | `batches`, `batch_students`, `class_schedules`, `class_sessions`, `holidays` |
 | Attendance | 5 | `attendance_records`, `attendance_corrections` |
 | Notifications | 6 | `notification_templates`, `notifications`, `notification_attempts`, `webhook_events` |
-| Fees & Payments | 7 | `fee_structures`, `fee_invoices`, `invoice_items`, `payments`, `payment_allocations`, `payment_adjustments` |
+| Fees & Payments | 7 | `fee_structures`, `student_fee_discounts`, `fee_invoices`, `invoice_items`, `payments`, `payment_allocations`, `payment_adjustments`, `fee_reminders` |
 | Reports | 8 | `report_jobs`, `generated_reports` |
 | Academics & Announcements | 9 | `subjects`, `tests`, `test_results`, `tutor_remarks`, `announcements`, `announcement_recipients` |
 
-## 9. Flyway Migration & Rollback Considerations
+## 10. Flyway Migration & Rollback Considerations
 
 - **Forward-Only Versioned SQL:** All schema changes live in `backend/src/main/resources/db/migration/V<N>__*.sql` with `spring.flyway.validate-on-migrate=true` and `spring.jpa.hibernate.ddl-auto=validate`.
 - **Safe Rollback Approach (PostgreSQL):** Because automated Flyway `undo` drops data destructively, production rollbacks rely on:
   1. Pre-migration automated PostgreSQL snapshots / backups.
   2. Additive-first migrations (nullable columns or new tables before removing deprecated columns in a follow-up sprint).
   3. Idempotent seed data (`ON CONFLICT DO NOTHING` in `V2__seed_roles_and_permissions.sql`).
-  4. For Sprint 6 (`V8`) in non-production environments, clean rollback drops `webhook_events`, `notification_attempts`, `notifications`, and `notification_templates` in reverse FK order.
+  4. For Sprint 7 (`V9`) in non-production environments, clean rollback drops `fee_reminders`, `payment_adjustments`, `payment_allocations`, `payments`, `invoice_items`, `fee_invoices`, `student_fee_discounts`, and `fee_structures` in reverse FK order.
+  5. For Sprint 6 (`V8`) in non-production environments, clean rollback drops `webhook_events`, `notification_attempts`, `notifications`, and `notification_templates` in reverse FK order.
   5. For Sprint 3 (`V5`) in non-production environments, clean rollback drops `class_sessions`, `holidays`, `class_schedules`, `batch_students`, `tutor_batch_assignments`, `batches`, and `tutor_profiles` in reverse FK order.
   5. For Sprint 2 (`V4`) in non-production environments, clean rollback drops `student_guardians`, `guardians`, and `students` in reverse FK order.
   5. For Sprint 1 (`V3`) in non-production environments, clean rollback drops `auth_tokens`, `auth_sessions`, `uq_users_email_lower`, `uq_tenants_name_phone`, `uq_tenants_code_lower`, and the added `tenants` columns before rolling back `V2`/`V1`.

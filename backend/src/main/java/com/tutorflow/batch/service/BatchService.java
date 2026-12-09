@@ -909,6 +909,49 @@ public class BatchService implements StudentBatchTabPort {
                 tenantId, studentId, EnrollmentStatus.ACTIVE);
     }
 
+    @Transactional(readOnly = true)
+    public List<BillingEnrollmentBrief> findEnrollmentsOverlappingPeriod(
+            UUID tenantId,
+            LocalDate periodStart,
+            LocalDate periodEnd
+    ) {
+        List<BatchStudent> all = batchStudentRepository.findByTenantId(tenantId);
+        if (all.isEmpty()) {
+            return List.of();
+        }
+        List<BatchStudent> overlapping = all.stream()
+                .filter(bs -> bs.getEnrolledFrom() != null && !bs.getEnrolledFrom().isAfter(periodEnd)
+                        && (bs.getEnrolledTo() == null || !bs.getEnrolledTo().isBefore(periodStart)))
+                .toList();
+        if (overlapping.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> batchIds = overlapping.stream().map(BatchStudent::getBatchId).collect(Collectors.toSet());
+        Map<UUID, String> batchNames = findBatchNamesByIds(tenantId, batchIds);
+        return overlapping.stream()
+                .map(bs -> new BillingEnrollmentBrief(
+                        bs.getId(),
+                        bs.getBatchId(),
+                        batchNames.getOrDefault(bs.getBatchId(), "Batch"),
+                        bs.getStudentId(),
+                        bs.getEnrolledFrom(),
+                        bs.getEnrolledTo(),
+                        bs.getStatus()
+                ))
+                .toList();
+    }
+
+    public record BillingEnrollmentBrief(
+            UUID enrollmentId,
+            UUID batchId,
+            String batchName,
+            UUID studentId,
+            LocalDate enrolledFrom,
+            LocalDate enrolledTo,
+            EnrollmentStatus status
+    ) {
+    }
+
     @Override
     @Transactional(readOnly = true)
     public List<StudentDtos.MapItem> findBatchSummariesForStudent(UUID tenantId, UUID studentId) {

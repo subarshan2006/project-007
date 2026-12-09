@@ -10,6 +10,8 @@ import com.tutorflow.batch.domain.EnrollmentStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface BatchStudentRepository extends JpaRepository<BatchStudent, UUID> {
+    List<BatchStudent> findByTenantId(UUID tenantId);
+
     List<BatchStudent> findByTenantIdAndBatchIdOrderByEnrolledFromDescCreatedAtDesc(UUID tenantId, UUID batchId);
 
     List<BatchStudent> findByTenantIdAndBatchIdAndStatus(UUID tenantId, UUID batchId, EnrollmentStatus status);

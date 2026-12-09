@@ -115,4 +115,17 @@ List endpoints return `PageResponse<T>`:
   - `POST /api/v1/webhooks/whatsapp` — validates constant-time `X-Hub-Signature-256` HMAC-SHA256 signature against raw payload (`401 UNAUTHORIZED` on mismatch), deduplicates by `(provider, provider_event_key)` (`webhook_events`), and progresses delivery states forward without regressive downgrades (`SENT -> DELIVERED -> READ` or `FAILED`).
 - **Server-Side Secret Boundary:** WhatsApp Cloud API credentials (`accessToken`, `phoneNumberId`, `appSecret`, `verifyToken`) reside exclusively in server environment/configuration (`WhatsAppProperties`) and are never exposed in REST payloads or frontend bundles.
 
+## 12. Sprint 7 Fee & Payment Management Contract
+- **Fee Structures & Discounts Endpoints (`FEES_VIEW_ALL`, `FEES_MANAGE`):**
+  - `GET /api/v1/fees/structures`, `POST /api/v1/fees/structures`, `PATCH /api/v1/fees/structures/{structureId}` — configure per-batch or centre-wide fees, `PRO_RATA_DAILY` vs `FULL_MONTH` rules, effective date ranges, due days, and late-fee grace settings.
+  - `GET /api/v1/fees/discounts`, `POST /api/v1/fees/discounts`, `POST /api/v1/fees/discounts/{discountId}/deactivate` — assign `FLAT`, `PERCENTAGE`, or `EXEMPTION` rules per student/batch.
+- **Invoices & Billing Endpoints:**
+  - `POST /api/v1/fees/invoices/generate-monthly` (`FEES_MANAGE`) — idempotently generates monthly invoices (`YYYY-MM`), prorates mid-month join/exit/rate changes, respects active exemptions/discounts, skips inactive students, and shifts holiday due dates forward (`adjustedForHoliday`).
+  - `POST /api/v1/fees/invoices/custom`, `GET /api/v1/fees/invoices`, `GET /api/v1/fees/invoices/{invoiceId}`, `POST /api/v1/fees/invoices/apply-late-fees`.
+- **Payments, Verification, Append-Only Adjustments, Reconciliation & Reminders:**
+  - `GET /api/v1/fees/payments`, `POST /api/v1/fees/payments` (`PAYMENT_RECORD`, supports `Idempotency-Key`, oldest-invoice auto-allocation or explicit invoice allocations, `pendingVerification`, receiver metadata).
+  - `POST /api/v1/fees/payments/{paymentId}/verify` (`PAYMENT_ADJUST` or `FEES_MANAGE`) — verifies or rejects pending payments without silent deletion.
+  - `POST /api/v1/fees/adjustments` (`PAYMENT_ADJUST`) — appends immutable `REFUND`, `REVERSAL`, `WAIVER`, `LATE_FEE`, or `MANUAL_CREDIT` records with mandatory audit reason.
+  - `GET /api/v1/fees/reconciliation`, `GET /api/v1/fees/reminders`, `POST /api/v1/fees/reminders/run`.
+
 

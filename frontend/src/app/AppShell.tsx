@@ -55,7 +55,13 @@ export const ADMIN_NAV: NavItem[] = [
     sprint: 'S6',
     requiredAnyPermission: ['CENTRE_MANAGE', 'SETTINGS_MANAGE', 'ATTENDANCE_VIEW_ALL'],
   },
-  { id: 'fees', label: 'Fees & Payments', icon: Wallet, sprint: 'S7' },
+  {
+    id: 'fees',
+    label: 'Fees & Payments',
+    icon: Wallet,
+    sprint: 'S7',
+    requiredAnyPermission: ['FEES_VIEW_ALL', 'FEES_MANAGE', 'PAYMENT_RECORD', 'PAYMENT_ADJUST'],
+  },
   { id: 'reports', label: 'Reports & Exports', icon: BarChart3, sprint: 'S8' },
   { id: 'academics', label: 'Academics & AI', icon: BookOpen, sprint: 'S9' },
   {
@@ -84,6 +90,13 @@ export const TUTOR_NAV: NavItem[] = [
     requiredAnyPermission: ['STUDENT_VIEW_ASSIGNED', 'STUDENT_VIEW_ALL', 'STUDENT_REGISTER'],
   },
   { id: 'attendance', label: 'Mark Attendance', icon: CheckSquare, sprint: 'S5' },
+  {
+    id: 'fees',
+    label: 'Collect Fees',
+    icon: Wallet,
+    sprint: 'S7',
+    requiredAnyPermission: ['FEES_VIEW_ALL', 'FEES_MANAGE', 'PAYMENT_RECORD', 'PAYMENT_ADJUST'],
+  },
   { id: 'academics', label: 'Tests & Remarks', icon: BookOpen, sprint: 'S9' },
   { id: 'reports', label: 'Batch Reports', icon: BarChart3, sprint: 'S8' },
 ];

@@ -30,6 +30,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.timetable.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -46,6 +47,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.timetable.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -63,6 +65,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.timetable.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -78,6 +81,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.timetable.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -92,6 +96,7 @@ class ModularBoundariesTest {
                         "import com.tutorflow.timetable.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -105,19 +110,21 @@ class ModularBoundariesTest {
                         "import com.tutorflow.identity.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
     }
 
     @Test
-    void identityAndDashboardModulesRespectLayering() throws IOException {
+    void identityFeeAndDashboardModulesRespectLayering() throws IOException {
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("identity"),
                 List.of(
                         "import com.tutorflow.timetable.",
                         "import com.tutorflow.attendance.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
@@ -126,12 +133,25 @@ class ModularBoundariesTest {
                 List.of(
                         "import com.tutorflow.identity.",
                         "import com.tutorflow.notification.",
+                        "import com.tutorflow.fee.",
                         "import com.tutorflow.dashboard."
                 )
         );
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("notification"),
-                List.of("import com.tutorflow.identity.", "import com.tutorflow.dashboard.")
+                List.of(
+                        "import com.tutorflow.identity.",
+                        "import com.tutorflow.fee.",
+                        "import com.tutorflow.dashboard."
+                )
+        );
+        assertForbiddenImports(
+                SOURCE_ROOT.resolve("fee"),
+                List.of(
+                        "import com.tutorflow.identity.",
+                        "import com.tutorflow.attendance.",
+                        "import com.tutorflow.dashboard."
+                )
         );
         assertForbiddenImports(
                 SOURCE_ROOT.resolve("dashboard"),

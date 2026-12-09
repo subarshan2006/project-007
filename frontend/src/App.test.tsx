@@ -49,6 +49,10 @@ const MOCK_SESSION = {
       'ATTENDANCE_MARK',
       'ATTENDANCE_CORRECT',
       'ATTENDANCE_VIEW_ALL',
+      'FEES_VIEW_ALL',
+      'FEES_MANAGE',
+      'PAYMENT_RECORD',
+      'PAYMENT_ADJUST',
       'USERS_MANAGE_TUTORS',
       'SETTINGS_MANAGE',
     ],
@@ -1423,6 +1427,253 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Process Queue Now/i }));
     await waitFor(() => {
       expect(screen.getByText(/Queue processed: 1 outbox event\(s\), 1 sent/i)).toBeInTheDocument();
+    });
+  });
+
+  it('supports Sprint 7 monthly billing generation, offline payment receipt, adjustment waiver, and reconciliation UI', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    let generated = false;
+    let paidAmount = 0;
+    let waivedAmount = 0;
+    const totalAmount = 3000;
+
+    const currentInvoice = () => ({
+      id: 'inv-1',
+      studentId: 'stud-1',
+      studentName: 'Aarav Patel',
+      admissionNumber: 'ADM-001',
+      invoiceNumber: 'INV-202612-0001',
+      billingMonth: '2026-12',
+      custom: false,
+      issueDate: '2026-12-01',
+      dueDate: '2026-12-10',
+      originalDueDate: '2026-12-10',
+      adjustedForHoliday: false,
+      currencyCode: 'INR',
+      subtotalAmount: 3000,
+      discountAmount: 0,
+      lateFeeAmount: 0,
+      waivedAmount,
+      totalAmount,
+      paidAmount,
+      refundedAmount: 0,
+      balanceAmount: Math.max(0, totalAmount - paidAmount - waivedAmount),
+      status:
+        totalAmount - paidAmount - waivedAmount <= 0
+          ? 'PAID'
+          : paidAmount > 0
+            ? 'PARTIALLY_PAID'
+            : 'ISSUED',
+      reminderStage: 'NONE',
+      lastRemindedAt: null,
+      notes: null,
+      version: 0,
+      items: [
+        {
+          id: 'ii-1',
+          feeStructureId: 'fs-1',
+          batchId: 'b-1',
+          description: 'Grade 10 Maths — Monthly Tuition (2026-12-01 to 2026-12-31)',
+          quantity: 1,
+          unitAmount: 3000,
+          discountAmount: 0,
+          lineTotal: 3000,
+        },
+      ],
+      adjustments:
+        waivedAmount > 0
+          ? [
+              {
+                id: 'adj-1',
+                invoiceId: 'inv-1',
+                paymentId: null,
+                adjustmentType: 'WAIVER',
+                amount: waivedAmount,
+                reason: 'Need-based concession',
+                createdAt: '2026-12-09T12:00:00Z',
+              },
+            ]
+          : [],
+    });
+
+    const paymentsList: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ user: MOCK_SESSION.user, centre: MOCK_CENTRE, sessionId: MOCK_SESSION.sessionId }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD) } as Response;
+      }
+      if (url.includes('/api/v1/fees/invoices/generate-monthly') && method === 'POST') {
+        generated = true;
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              billingMonth: '2026-12',
+              eligibleStudentsEvaluated: 1,
+              invoicesCreated: 1,
+              skippedAlreadyBilled: 0,
+              skippedNoApplicableFee: 0,
+              totalAmountBilled: 3000,
+              createdInvoices: [currentInvoice()],
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/fees/invoices?')) {
+        const items = generated ? [currentInvoice()] : [];
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items,
+              page: 0,
+              size: 25,
+              totalElements: items.length,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/fees/payments') && method === 'POST') {
+        paidAmount += 2000;
+        const payRow = {
+          id: 'pay-1',
+          studentId: 'stud-1',
+          studentName: 'Aarav Patel',
+          receiptNumber: 'RCPT-202612-0001',
+          paymentMethod: 'UPI',
+          referenceNumber: 'UTR-2000',
+          amount: 2000,
+          allocatedAmount: 2000,
+          unallocatedAmount: 0,
+          currencyCode: 'INR',
+          paymentDate: '2026-12-09',
+          receivedByName: 'Meera Sharma',
+          verificationStatus: 'VERIFIED',
+          createdAt: '2026-12-09T12:00:00Z',
+          allocations: [{ id: 'pa-1', invoiceId: 'inv-1', invoiceNumber: 'INV-202612-0001', allocatedAmount: 2000, active: true }],
+        };
+        paymentsList.push(payRow);
+        return { ok: true, status: 201, text: async () => JSON.stringify(payRow) } as Response;
+      }
+      if (url.includes('/api/v1/fees/payments?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: paymentsList,
+              page: 0,
+              size: 25,
+              totalElements: paymentsList.length,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/fees/adjustments') && method === 'POST') {
+        waivedAmount += 1000;
+        return {
+          ok: true,
+          status: 201,
+          text: async () =>
+            JSON.stringify({
+              id: 'adj-1',
+              invoiceId: 'inv-1',
+              paymentId: null,
+              adjustmentType: 'WAIVER',
+              amount: 1000,
+              reason: 'Need-based concession',
+              createdAt: '2026-12-09T12:05:00Z',
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/fees/reconciliation')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              currencyCode: 'INR',
+              totalInvoices: generated ? 1 : 0,
+              openInvoicesCount: generated && totalAmount - paidAmount - waivedAmount > 0 ? 1 : 0,
+              overdueInvoicesCount: 0,
+              totalBilled: generated ? 3000 : 0,
+              totalDiscounts: 0,
+              totalLateFees: 0,
+              totalWaived: waivedAmount,
+              totalVerifiedCollected: paidAmount,
+              totalRefunded: 0,
+              netCollected: paidAmount,
+              totalOutstanding: generated ? Math.max(0, totalAmount - paidAmount - waivedAmount) : 0,
+              pendingVerificationAmount: 0,
+              overdueAmount: 0,
+              reconciled: true,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/fees/structures') || url.endsWith('/api/v1/fees/discounts') || url.endsWith('/api/v1/fees/reminders')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([]) } as Response;
+      }
+      if (url.includes('/api/v1/batches?') || url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ items: [], page: 0, size: 50, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Sprint 7 test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Fees & Payments\s+S7$/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Fees & Payments\s+S7$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('RECONCILED')).toBeInTheDocument();
+    });
+
+    // Generate monthly invoices
+    fireEvent.click(screen.getByRole('button', { name: /Generate Monthly Invoices/i }));
+    await waitFor(() => {
+      expect(screen.getByText('INV-202612-0001')).toBeInTheDocument();
+    });
+
+    // Record partial payment
+    fireEvent.click(screen.getByRole('button', { name: /Record Payment/i }));
+    fireEvent.change(screen.getByLabelText(/Payment Amount/i), { target: { value: '2000.00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Payment Receipt/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Receipt RCPT-202612-0001 recorded/i)).toBeInTheDocument();
+    });
+
+    // Apply waiver adjustment for remaining 1000.00
+    fireEvent.click(screen.getByRole('button', { name: /Adjust \/ Refund/i }));
+    fireEvent.change(screen.getByLabelText(/Audit Reason/i), { target: { value: 'Need-based concession' } });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Adjustment/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Recorded WAIVER of INR 1000.00/i)).toBeInTheDocument();
     });
   });
 });
