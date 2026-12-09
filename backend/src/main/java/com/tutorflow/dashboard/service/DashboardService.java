@@ -14,6 +14,8 @@ import com.tutorflow.batch.service.BatchService;
 import com.tutorflow.batch.service.TutorDirectoryService;
 import com.tutorflow.common.tenant.TenantContext;
 import com.tutorflow.common.tenant.TenantContextHolder;
+import com.tutorflow.fee.service.FeeBillingService;
+import com.tutorflow.fee.service.FeeDtos;
 import com.tutorflow.notification.service.NotificationDtos;
 import com.tutorflow.notification.service.NotificationService;
 import com.tutorflow.student.domain.StudentStatus;
@@ -37,6 +39,7 @@ public class DashboardService {
     private final BatchService batchService;
     private final TutorDirectoryService tutorDirectoryService;
     private final TimetableService timetableService;
+    private final FeeBillingService feeBillingService;
     private final NotificationService notificationService;
     private final AuditRecorder auditRecorder;
     private final Clock clock;
@@ -47,6 +50,7 @@ public class DashboardService {
             BatchService batchService,
             TutorDirectoryService tutorDirectoryService,
             TimetableService timetableService,
+            FeeBillingService feeBillingService,
             NotificationService notificationService,
             AuditRecorder auditRecorder,
             Clock clock
@@ -56,6 +60,7 @@ public class DashboardService {
         this.batchService = batchService;
         this.tutorDirectoryService = tutorDirectoryService;
         this.timetableService = timetableService;
+        this.feeBillingService = feeBillingService;
         this.notificationService = notificationService;
         this.auditRecorder = auditRecorder;
         this.clock = clock;
@@ -114,6 +119,7 @@ public class DashboardService {
                 .findTenantAuditLogs(tenantId, 0, 8)
                 .items();
 
+        FeeDtos.FeeDashboardSummary feeSummary = feeBillingService.computeDashboardSummary(tenantId);
         NotificationDtos.DeliveryStatusCounts notifCounts = notificationService.computeStatusCounts(tenantId);
         int queuedAlerts = (int) (notifCounts.pending() + notifCounts.queued());
 
@@ -133,7 +139,7 @@ public class DashboardService {
                 unassignedBatches,
                 new AdminHooks(
                         new AttendanceHook("Sprint 5", pendingAttendanceCount, todayClasses.size(), true),
-                        new FeeHook("Sprint 7", centre.currencyCode(), 0, "0.00", false),
+                        new FeeHook("Sprint 7", centre.currencyCode(), feeSummary.pendingInvoicesCount(), feeSummary.overdueAmount(), true),
                         new NotificationHook("Sprint 6", queuedAlerts, true)
                 ),
                 recentActivity

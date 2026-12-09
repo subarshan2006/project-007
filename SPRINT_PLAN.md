@@ -72,7 +72,7 @@
 | **4** | Admin & Tutor modes | 2 weeks | Role-based operations | `[x] Complete` | [SPRINT_4_AUDIT.md](./docs/audits/SPRINT_4_AUDIT.md) |
 | **5** | Attendance management | 2 weeks | Reliable attendance | `[x] Complete` | [SPRINT_5_AUDIT.md](./docs/audits/SPRINT_5_AUDIT.md) |
 | **6** | WhatsApp automation | 2 weeks | Parent absent alerts | `[x] Complete` | [SPRINT_6_AUDIT.md](./docs/audits/SPRINT_6_AUDIT.md) |
-| **7** | Fee & payment management | 2 weeks | Financial tracking | `[ ] Not Started` | `Pending` |
+| **7** | Fee & payment management | 2 weeks | Financial tracking | `[x] Complete` | [SPRINT_7_AUDIT.md](./docs/audits/SPRINT_7_AUDIT.md) |
 | **8** | Reports & analytics | 2 weeks | Daily/monthly reporting | `[ ] Not Started` | `Pending` |
 | **9** | Academic & advanced features | 2 weeks | Expanded management | `[ ] Not Started` | `Pending` |
 | **10** | Security, audit & production release | 3 weeks | Production candidate | `[ ] Not Started` | `Pending` |
@@ -81,13 +81,13 @@
 
 ## 4. Pre-Implementation Risks & Decisions Checklist (Resolve Before Sprint 1 / In Sprint 0)
 
-- [ ] **Billing Policy:** Decide whether fees are per student, per batch, per subject, or a combination; define mid-month admission/exit and holidays policy.
+- [x] **Billing Policy:** Decided & implemented in Sprint 7 — configurable per-batch or centre-wide `fee_structures` (`FULL_MONTH` or `PRO_RATA_DAILY` daily proration for mid-month joins/exits and rate changes), holiday-shifted due dates (`holidays` check advances `dueDate` to next non-holiday day), student discounts/exemptions, and inactive-student exclusion from new recurring billing while keeping existing debt payable.
 - [x] **Attendance Policy:** Decided & implemented in Sprint 5 — `LEAVE` defaults to excluded from attendance % (`EXCLUDE_FROM_ABSENCE`, configurable to `COUNT_AS_ABSENT`), and `LATE` defaults to counted as present (`COUNT_AS_PRESENT`, configurable to `HALF_DAY` or `COUNT_AS_ABSENT`) per tuition centre via `tenant_settings`.
 - [x] **Guardian Messaging:** Decided & implemented in Sprints 2 & 6 — consent tracked with timestamp & source (`OPTED_IN` required); primary recipient selected by (`primaryContact DESC`, `createdAt ASC`) among `ACTIVE` guardians with `receivesNotifications = true`, `whatsappEnabled = true`, `OPTED_IN`, and valid phone, automatically falling back to eligible secondary guardian; explicit approved template management (`ABSENT_ALERT_V1` default) and immutable delivery/attempt logging.
 - [x] **Tutor Permissions:** Decided & implemented in Sprint 4 — owners can delegate specific capabilities (`STUDENT_REGISTER`, `ATTENDANCE_CORRECT`, `PAYMENT_RECORD`, etc.) to tutors via `user_permission_overrides` without granting Admin Mode access.
 - [ ] **Centre Subscription Model:** Plan future SaaS subscription and usage limits, keeping platform billing strictly separate from tuition fee accounting.
 - [ ] **Data Lifecycle:** Define archival, retention, export, deletion, and account suspension policies for student and guardian records.
-- [ ] **Payment Verification:** Offline payment entries must record who received the payment and whether verification is required.
+- [x] **Payment Verification:** Decided & implemented in Sprint 7 — every offline payment captures `receivedByUserId`/`receivedByName` and `verificationStatus` (`VERIFIED` or `PENDING_VERIFICATION`), keeping unverified payments excluded from invoice settlement until explicitly verified or rejected (`verify`/`reject` audit logs).
 
 ---
 
@@ -260,24 +260,24 @@
 **Duration:** 2 weeks | **Focus:** Track fee obligations, payments, balances, receipts, and reminders accurately.
 
 #### Implementation Tasks
-- [ ] Configure monthly or custom fee structures, due dates, effective dates, discounts, exemptions, and optional late fee rules.
-- [ ] Generate monthly invoices for eligible active students per documented billing policy (decimal currency only).
-- [ ] Record offline payments (cash, UPI, bank transfer, etc.) with receiver metadata and verification flag.
-- [ ] Support full and partial payments, payment allocation, receipts, and outstanding balances.
-- [ ] Support refunds, reversals, waivers, and adjustments via append-only traceable entries (never silent delete).
-- [ ] Schedule upcoming, due-date, and overdue reminders respecting guardian preferences and settled invoices.
-- [ ] Maintain immutable transaction history and reconcile invoice totals against allocations.
+- [x] Configure monthly or custom fee structures, due dates, effective dates, discounts, exemptions, and optional late fee rules.
+- [x] Generate monthly invoices for eligible active students per documented billing policy (decimal currency only).
+- [x] Record offline payments (cash, UPI, bank transfer, etc.) with receiver metadata and verification flag.
+- [x] Support full and partial payments, payment allocation, receipts, and outstanding balances.
+- [x] Support refunds, reversals, waivers, and adjustments via append-only traceable entries (never silent delete).
+- [x] Schedule upcoming, due-date, and overdue reminders respecting guardian preferences and settled invoices.
+- [x] Maintain immutable transaction history and reconcile invoice totals against allocations.
 
 #### Edge Cases & Failure Scenarios to Verify
-- [ ] Mid-month admission or exit; fee changes mid-period; partial/excess/duplicate payment; wrong student/invoice; old invoice payment.
-- [ ] Refund; discount; waived fee; multiple batches with different fees; inactive student with debt; payment pending verification.
-- [ ] Due date on holiday; reminder sent right after payment; concurrent payment submissions.
+- [x] Mid-month admission or exit; fee changes mid-period; partial/excess/duplicate payment; wrong student/invoice; old invoice payment.
+- [x] Refund; discount; waived fee; multiple batches with different fees; inactive student with debt; payment pending verification.
+- [x] Due date on holiday; reminder sent right after payment; concurrent payment submissions.
 
 #### Acceptance Criteria & Deliverables
 - **Acceptance:** Invoices follow policy; partial payments calculate accurately; payment records immutable; adjustments auditable; reminders exclude settled invoices; financial totals reconcile.
 - **Deliverables:** Fee structures; invoice generation; payment ledger/allocation; receipts; reminder jobs; reconciliation tests.
 
-> **Milestone 4 (After Sprint 7):** Fee invoices, payments, balances, and reminders.
+> **Milestone 4 (After Sprint 7):** ✅ Completed — Fee invoices, payments, balances, and reminders.
 
 ---
 

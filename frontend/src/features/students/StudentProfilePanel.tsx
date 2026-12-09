@@ -743,13 +743,47 @@ export function StudentProfilePanel({
           )}
 
           {activeTab === 'fees' && (
-            <div className="space-y-3 text-sm">
+            <div className="space-y-4 text-sm">
               <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Fee & Payment History ({fees.sprintTarget})</h2>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="rounded-lg border border-[var(--tf-border-subtle)] p-3"><div className="text-xs text-[var(--tf-text-secondary)]">Total Billed</div><div className="font-mono text-lg font-bold">{fees.currencyCode} {fees.totalBilled.toFixed(2)}</div></div>
                 <div className="rounded-lg border border-[var(--tf-border-subtle)] p-3"><div className="text-xs text-[var(--tf-text-secondary)]">Total Paid</div><div className="font-mono text-lg font-bold">{fees.currencyCode} {fees.totalPaid.toFixed(2)}</div></div>
                 <div className="rounded-lg border border-[var(--tf-border-subtle)] p-3"><div className="text-xs text-[var(--tf-text-secondary)]">Outstanding</div><div className="font-mono text-lg font-bold">{fees.currencyCode} {fees.outstandingBalance.toFixed(2)}</div></div>
               </div>
+              {fees.invoices.length > 0 ? (
+                <div className="space-y-2">
+                  {fees.invoices.map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] px-3 py-2 text-xs"
+                    >
+                      <span className="font-medium text-[var(--tf-text-primary)]">{inv.title}</span>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge
+                          tone={
+                            inv.status === 'PAID'
+                              ? 'present'
+                              : inv.status === 'OVERDUE'
+                                ? 'absent'
+                                : inv.status === 'PARTIALLY_PAID'
+                                  ? 'late'
+                                  : inv.status === 'WAIVED'
+                                    ? 'leave'
+                                    : 'finalized'
+                          }
+                        >
+                          {inv.status}
+                        </StatusBadge>
+                        <span className="font-mono text-[var(--tf-text-muted)]">Due {inv.timestamp}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-[var(--tf-border-input)] py-4 text-center text-xs text-[var(--tf-text-muted)]">
+                  No fee invoices generated for this student yet.
+                </div>
+              )}
             </div>
           )}
 
