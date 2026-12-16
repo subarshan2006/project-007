@@ -55,6 +55,8 @@ export interface NotificationDto {
   guardianName?: string | null;
   attendanceRecordId?: string | null;
   classSessionId?: string | null;
+  referenceType?: string | null;
+  referenceId?: string | null;
   channel: string;
   eventType: string;
   recipientPhone?: string | null;
@@ -131,12 +133,14 @@ export interface UpdateTemplatePayload {
 export function fetchDeliveryDashboard(params: {
   status?: NotificationStatus | '';
   studentId?: string;
+  eventType?: string;
   page?: number;
   size?: number;
 }): Promise<DeliveryDashboardResponse> {
   const qs = new URLSearchParams();
   if (params.status) qs.set('status', params.status);
   if (params.studentId) qs.set('studentId', params.studentId);
+  if (params.eventType) qs.set('eventType', params.eventType);
   qs.set('page', String(params.page ?? 0));
   qs.set('size', String(params.size ?? 20));
   return apiFetch<DeliveryDashboardResponse>(`/api/v1/notifications?${qs.toString()}`);

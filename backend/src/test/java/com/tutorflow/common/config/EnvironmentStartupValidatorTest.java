@@ -180,4 +180,50 @@ class EnvironmentStartupValidatorTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("CLOUD_API");
     }
+
+    @Test
+    void rejectsMissingMailHostWhenMailEnabledInProd() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("spring.datasource.url", "jdbc:postgresql://db:5432/tutorflow")
+                .withProperty("spring.datasource.username", "tutorflow")
+                .withProperty("spring.mail.host", "");
+        env.setActiveProfiles("prod");
+
+        EnvironmentStartupValidator validator = new EnvironmentStartupValidator(
+                env,
+                new TutorFlowProperties(
+                        new TutorFlowProperties.Security(VALID_SECRET, 30),
+                        new TutorFlowProperties.Cors(List.of("https://app.tutorflow.app")),
+                        new TutorFlowProperties.Startup(true)
+                ),
+                new AuthProperties(7, 24, 30, false, null),
+                new MailProperties(true, "noreply@tutorflow.app", "TutorFlow", "https://app.tutorflow.app")
+        );
+
+        assertThatThrownBy(validator::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TUTORFLOW_MAIL_HOST");
+    }
+
+    @Test
+    void acceptsValidMailConfigInProd() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("spring.datasource.url", "jdbc:postgresql://db:5432/tutorflow")
+                .withProperty("spring.datasource.username", "tutorflow")
+                .withProperty("spring.mail.host", "smtp.sendgrid.net");
+        env.setActiveProfiles("prod");
+
+        EnvironmentStartupValidator validator = new EnvironmentStartupValidator(
+                env,
+                new TutorFlowProperties(
+                        new TutorFlowProperties.Security(VALID_SECRET, 30),
+                        new TutorFlowProperties.Cors(List.of("https://app.tutorflow.app")),
+                        new TutorFlowProperties.Startup(true)
+                ),
+                new AuthProperties(7, 24, 30, false, null),
+                new MailProperties(true, "noreply@tutorflow.app", "TutorFlow", "https://app.tutorflow.app")
+        );
+
+        assertThatCode(validator::afterPropertiesSet).doesNotThrowAnyException();
+    }
 }

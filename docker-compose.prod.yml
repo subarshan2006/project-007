@@ -38,6 +38,15 @@ services:
       TUTORFLOW_WHATSAPP_ACCESS_TOKEN: ${TUTORFLOW_WHATSAPP_ACCESS_TOKEN:-}
       TUTORFLOW_WHATSAPP_PHONE_NUMBER_ID: ${TUTORFLOW_WHATSAPP_PHONE_NUMBER_ID:-}
       TUTORFLOW_WHATSAPP_VERIFY_TOKEN: ${TUTORFLOW_WHATSAPP_VERIFY_TOKEN:-}
+      TUTORFLOW_MAIL_ENABLED: ${TUTORFLOW_MAIL_ENABLED:-false}
+      TUTORFLOW_MAIL_HOST: ${TUTORFLOW_MAIL_HOST:-}
+      TUTORFLOW_MAIL_PORT: ${TUTORFLOW_MAIL_PORT:-587}
+      TUTORFLOW_MAIL_USERNAME: ${TUTORFLOW_MAIL_USERNAME:-}
+      TUTORFLOW_MAIL_PASSWORD: ${TUTORFLOW_MAIL_PASSWORD:-}
+      TUTORFLOW_MAIL_FROM_ADDRESS: ${TUTORFLOW_MAIL_FROM_ADDRESS:-noreply@tutorflow.local}
+      TUTORFLOW_MAIL_FROM_NAME: ${TUTORFLOW_MAIL_FROM_NAME:-TutorFlow}
+      TUTORFLOW_FRONTEND_BASE_URL: ${TUTORFLOW_FRONTEND_BASE_URL:-https://app.tutorflow.example.com}
+      TUTORFLOW_SCHEDULER_ENABLED: ${TUTORFLOW_SCHEDULER_ENABLED:-true}
     ports:
       - "127.0.0.1:8080:8080"
 
@@ -55,6 +64,8 @@ services:
         condition: service_healthy
     volumes:
       - ./deploy/nginx/tutorflow.conf:/etc/nginx/conf.d/default.conf:ro
+      # Uncomment when terminating TLS directly on Nginx (after uncommenting 443 server block in deploy/nginx/tutorflow.conf):
+      # - ./deploy/certs:/etc/nginx/certs:ro
     ports:
       - "80:80"
       - "443:443"

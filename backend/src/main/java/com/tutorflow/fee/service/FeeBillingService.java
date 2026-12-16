@@ -639,8 +639,13 @@ public class FeeBillingService implements StudentFeeTabPort {
     @Transactional
     public int refreshOverdueAndApplyLateFees(LocalDate overrideAsOfDate) {
         TenantContext ctx = requireContext();
-        UUID tenantId = ctx.tenantId();
-        TenantProfileDto centre = tenantService.getCurrentCentre();
+        return refreshOverdueAndApplyLateFeesForTenant(ctx.tenantId(), ctx.userId(), overrideAsOfDate);
+    }
+
+    @Transactional
+    public int refreshOverdueAndApplyLateFeesForTenant(UUID tenantId, UUID actorUserId, LocalDate overrideAsOfDate) {
+        TenantProfileDto centre = tenantService.findSummary(tenantId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tuition centre not found."));
         LocalDate asOfDate = overrideAsOfDate != null ? overrideAsOfDate : todayInZone(centre.timezone());
 
         List<FeeInvoice> openInvoices = invoiceRepository.findByTenantIdAndStatusInOrderByDueDateAsc(
@@ -689,7 +694,7 @@ public class FeeBillingService implements StudentFeeTabPort {
                         adj.setAdjustmentType(AdjustmentType.LATE_FEE);
                         adj.setAmount(feeAmt);
                         adj.setReason("Automated late fee past grace period (" + fs.getLateFeeGraceDays() + " days).");
-                        adj.setCreatedByUserId(ctx.userId());
+                        adj.setCreatedByUserId(actorUserId);
                         adjustmentRepository.save(adj);
                         changed = true;
                     }

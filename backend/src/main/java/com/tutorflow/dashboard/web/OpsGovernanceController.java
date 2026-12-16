@@ -4,7 +4,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.tutorflow.audit.domain.BackgroundJobLog;
+import com.tutorflow.audit.domain.JobStatus;
 import com.tutorflow.audit.domain.OutboxStatus;
+import com.tutorflow.audit.repository.BackgroundJobLogRepository;
 import com.tutorflow.audit.repository.OutboxEventRepository;
 import com.tutorflow.common.tenant.TenantContextHolder;
 import com.tutorflow.notification.service.NotificationDtos;
@@ -37,6 +40,7 @@ public class OpsGovernanceController {
     private final StudentService studentService;
     private final StudentRepository studentRepository;
     private final OutboxEventRepository outboxEventRepository;
+    private final BackgroundJobLogRepository backgroundJobLogRepository;
     private final NotificationService notificationService;
     private final ReportAggregationService reportAggregationService;
 
@@ -45,6 +49,7 @@ public class OpsGovernanceController {
             StudentService studentService,
             StudentRepository studentRepository,
             OutboxEventRepository outboxEventRepository,
+            BackgroundJobLogRepository backgroundJobLogRepository,
             NotificationService notificationService,
             ReportAggregationService reportAggregationService
     ) {
@@ -52,6 +57,7 @@ public class OpsGovernanceController {
         this.studentService = studentService;
         this.studentRepository = studentRepository;
         this.outboxEventRepository = outboxEventRepository;
+        this.backgroundJobLogRepository = backgroundJobLogRepository;
         this.notificationService = notificationService;
         this.reportAggregationService = reportAggregationService;
     }
@@ -79,6 +85,19 @@ public class OpsGovernanceController {
                 notif.failed(),
                 finance.reconciled()
         ));
+    }
+
+    @GetMapping("/jobs")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
+    @Operation(summary = "Recent background scheduler executions for this centre")
+    public ResponseEntity<List<BackgroundJobView>> recentJobs() {
+        UUID tenantId = TenantContextHolder.requireTenantId();
+        List<BackgroundJobView> jobs = backgroundJobLogRepository
+                .findTop25ByTenantIdOrTenantIdIsNullOrderByStartedAtDesc(tenantId)
+                .stream()
+                .map(BackgroundJobView::from)
+                .toList();
+        return ResponseEntity.ok(jobs);
     }
 
     @GetMapping("/privacy-export")
@@ -114,6 +133,28 @@ public class OpsGovernanceController {
             long failedNotificationsCount,
             boolean ledgerReconciled
     ) {
+    }
+
+    public record BackgroundJobView(
+            UUID id,
+            String jobName,
+            JobStatus status,
+            Instant startedAt,
+            Instant finishedAt,
+            String summary,
+            String errorMessage
+    ) {
+        public static BackgroundJobView from(BackgroundJobLog log) {
+            return new BackgroundJobView(
+                    log.getId(),
+                    log.getJobName(),
+                    log.getStatus(),
+                    log.getStartedAt(),
+                    log.getFinishedAt(),
+                    log.getSummary(),
+                    log.getErrorMessage()
+            );
+        }
     }
 
     public record TenantPrivacyExportBundle(

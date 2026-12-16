@@ -340,6 +340,8 @@ public final class AcademicDtos {
             LocalDate targetDate,
             String messageSummary,
             ScheduledReminderStatus status,
+            String channel,
+            int dispatchedCount,
             Instant createdAt
     ) {
         public static ScheduledReminderDto from(ScheduledReminder sr) {
@@ -352,6 +354,8 @@ public final class AcademicDtos {
                     sr.getTargetDate(),
                     sr.getMessageSummary(),
                     sr.getStatus(),
+                    sr.getChannel(),
+                    sr.getDispatchedCount(),
                     sr.getCreatedAt()
             );
         }
@@ -365,6 +369,24 @@ public final class AcademicDtos {
             int unresolvedFeesReminded,
             int duplicatesSkipped,
             List<ScheduledReminderDto> reminders
+    ) {
+    }
+
+    public record TestResultNotificationSummary(
+            UUID testId,
+            int eligibleCount,
+            int sentCount,
+            int queuedCount,
+            int skippedOrFailedCount
+    ) {
+    }
+
+    public record AnnouncementDispatchSummary(
+            int announcementsDispatched,
+            int sentCount,
+            int queuedCount,
+            int skippedCount,
+            int failedCount
     ) {
     }
 }

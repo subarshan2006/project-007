@@ -59,6 +59,14 @@ export interface TestResultDto {
   updatedAt: string;
 }
 
+export interface TestResultNotificationSummary {
+  testId: string;
+  eligibleCount: number;
+  sentCount: number;
+  queuedCount: number;
+  skippedOrFailedCount: number;
+}
+
 export interface TestResultRevisionDto {
   id: string;
   testResultId: string;
@@ -170,8 +178,18 @@ export interface ScheduledReminderDto {
   studentId: string | null;
   targetDate: string;
   messageSummary: string;
-  status: 'SCHEDULED' | 'SENT' | 'SKIPPED' | 'CANCELLED';
+  status: 'SCHEDULED' | 'PENDING_ACTION' | 'SENT' | 'SKIPPED' | 'CANCELLED';
+  channel: string;
+  dispatchedCount: number;
   createdAt: string;
+}
+
+export interface AnnouncementDispatchSummary {
+  announcementsDispatched: number;
+  sentCount: number;
+  queuedCount: number;
+  skippedCount: number;
+  failedCount: number;
 }
 
 export interface ReminderEvaluationResult {
@@ -253,6 +271,7 @@ export function recordTestResults(
   testId: string,
   payload: {
     publishTest?: boolean;
+    notifyParents?: boolean;
     entries: Array<{
       studentId: string;
       attendanceStatus: TestAttendanceStatus;
@@ -266,6 +285,13 @@ export function recordTestResults(
     method: 'PUT',
     body: JSON.stringify(payload),
   });
+}
+
+export function notifyTestResults(testId: string): Promise<TestResultNotificationSummary> {
+  return apiFetch<TestResultNotificationSummary>(
+    `/api/v1/academics/tests/${encodeURIComponent(testId)}/notify-results`,
+    { method: 'POST' }
+  );
 }
 
 export function listTestRevisions(testId: string): Promise<TestResultRevisionDto[]> {
@@ -330,12 +356,19 @@ export function createAnnouncement(payload: {
   audienceScope: AnnouncementScope;
   batchId?: string;
   category: AnnouncementCategory;
+  scheduledFor?: string;
   idempotencyKey?: string;
   dispatchNow: boolean;
 }): Promise<AnnouncementDto> {
   return apiFetch<AnnouncementDto>('/api/v1/announcements', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function dispatchDueAnnouncements(): Promise<AnnouncementDispatchSummary> {
+  return apiFetch<AnnouncementDispatchSummary>('/api/v1/announcements/dispatch-due', {
+    method: 'POST',
   });
 }
 

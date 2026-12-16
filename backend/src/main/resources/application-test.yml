@@ -20,5 +20,15 @@ tutorflow:
     scheduler-enabled: false
     max-retries: 3
     base-retry-delay-seconds: 0
+  scheduler:
+    enabled: false
+    announcements-poll-delay-ms: 60000
+    fee-reminders-cron: "0 15 8 * * *"
+    academic-reminders-cron: "0 30 8 * * *"
+  mail:
+    enabled: false
+    from-address: noreply@tutorflow.test
+    from-name: TutorFlow Test
+    frontend-base-url: http://localhost:5173
   startup:
     fail-on-missing-env: false

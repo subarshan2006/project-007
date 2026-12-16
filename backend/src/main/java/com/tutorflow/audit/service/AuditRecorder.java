@@ -75,6 +75,17 @@ public class AuditRecorder {
             String eventType,
             Map<String, Object> payload
     ) {
+        enqueueOutboxEvent(tenantId, aggregateType, aggregateId, eventType, payload);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID enqueueOutboxEvent(
+            UUID tenantId,
+            String aggregateType,
+            String aggregateId,
+            String eventType,
+            Map<String, Object> payload
+    ) {
         OutboxEvent event = new OutboxEvent();
         event.setTenantId(tenantId);
         event.setAggregateType(aggregateType);
@@ -82,7 +93,7 @@ public class AuditRecorder {
         event.setEventType(eventType);
         event.setPayload(payload != null ? payload : Map.of());
         event.setStatus(OutboxStatus.PENDING);
-        outboxEventRepository.save(event);
+        return outboxEventRepository.saveAndFlush(event).getId();
     }
 
     @Transactional(readOnly = true)

@@ -211,7 +211,8 @@ public class FeeController {
         FeeDtos.PaymentDto created = ledgerService.recordPayment(
                 new PaymentLedgerService.RecordPaymentCommand(
                         req.studentId(), req.amount(), req.paymentMethod(), req.referenceNumber(),
-                        req.paymentDate(), req.receivedByName(), req.pendingVerification(), req.notes(), allocs
+                        req.paymentDate(), req.receivedByName(), req.pendingVerification(), req.notes(),
+                        allocs, req.sendWhatsAppReceipt()
                 ),
                 idempotencyKey
         );
@@ -348,7 +349,8 @@ public class FeeController {
             @Size(max = 160) String receivedByName,
             Boolean pendingVerification,
             @Size(max = 500) String notes,
-            @Valid List<AllocationRequest> allocations
+            @Valid List<AllocationRequest> allocations,
+            Boolean sendWhatsAppReceipt
     ) {
     }
 

@@ -81,9 +81,14 @@ public class NotificationService implements StudentCommunicationTabPort {
 
     public static final String EVENT_ABSENT_FINALIZED = "ATTENDANCE_ABSENT_FINALIZED";
     public static final String EVENT_ABSENT_SUPERSEDED = "ATTENDANCE_ABSENT_SUPERSEDED";
+    public static final String EVENT_WHATSAPP_NOTIFICATION_REQUESTED = "WHATSAPP_NOTIFICATION_REQUESTED";
     public static final String EVENT_FEE_REMINDER = "FEE_REMINDER";
+    public static final String EVENT_ACADEMIC_REMARK = "ACADEMIC_REMARK";
+    public static final String EVENT_ANNOUNCEMENT = "ANNOUNCEMENT";
+    public static final String EVENT_PAYMENT_CONFIRMATION = "PAYMENT_CONFIRMATION";
+    public static final String EVENT_TEST_RESULT_PUBLISHED = "TEST_RESULT_PUBLISHED";
+    public static final String DEFAULT_FEE_TEMPLATE_CODE = "FEE_REMINDER_V1";
     private static final String DEFAULT_TEMPLATE_CODE = "ABSENT_ALERT_V1";
-    private static final String DEFAULT_FEE_TEMPLATE_CODE = "FEE_REMINDER_V1";
     private static final String PROVIDER_NAME = "WHATSAPP_CLOUD_API";
 
     private final NotificationTemplateRepository templateRepository;
@@ -101,6 +106,7 @@ public class NotificationService implements StudentCommunicationTabPort {
     private final AuditRecorder auditRecorder;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final List<NotificationPreDispatchGuard> preDispatchGuards;
 
     public NotificationService(
             NotificationTemplateRepository templateRepository,
@@ -117,7 +123,8 @@ public class NotificationService implements StudentCommunicationTabPort {
             WhatsAppProperties properties,
             AuditRecorder auditRecorder,
             ObjectMapper objectMapper,
-            Clock clock
+            Clock clock,
+            List<NotificationPreDispatchGuard> preDispatchGuards
     ) {
         this.templateRepository = templateRepository;
         this.notificationRepository = notificationRepository;
@@ -134,6 +141,7 @@ public class NotificationService implements StudentCommunicationTabPort {
         this.auditRecorder = auditRecorder;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.preDispatchGuards = preDispatchGuards != null ? preDispatchGuards : List.of();
     }
 
     // --- Template Management ---
@@ -248,6 +256,17 @@ public class NotificationService implements StudentCommunicationTabPort {
             int page,
             int size
     ) {
+        return getDeliveryDashboard(statusFilter, studentId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationDtos.DeliveryDashboardResponse getDeliveryDashboard(
+            NotificationStatus statusFilter,
+            UUID studentId,
+            String eventTypeFilter,
+            int page,
+            int size
+    ) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         TenantProfileDto centre = tenantService.getCurrentCentre();
         Pageable pageable = PageRequest.of(
@@ -264,6 +283,13 @@ public class NotificationService implements StudentCommunicationTabPort {
             }
             if (studentId != null) {
                 predicates.add(cb.equal(root.get("studentId"), studentId));
+            }
+            if (StringUtils.hasText(eventTypeFilter)) {
+                String normalized = eventTypeFilter.trim().toUpperCase(Locale.ROOT);
+                predicates.add(cb.or(
+                        cb.equal(root.get("eventType"), normalized),
+                        cb.like(root.get("eventType"), normalized + "_%")
+                ));
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
@@ -312,12 +338,14 @@ public class NotificationService implements StudentCommunicationTabPort {
             );
         }
 
-        // Re-evaluate guardian & template eligibility in case phone, consent, or approval was fixed
+        // Re-evaluate pre-dispatch business guards, guardian & template eligibility across all event types
+        TenantProfileDto centre = tenantService.findSummary(tenantId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Centre not found."));
+        if (!centre.whatsappEnabled()) {
+            throw new ApiException(ErrorCode.CONFLICT, "WhatsApp notifications are disabled for this centre.");
+        }
+
         if (n.getAttendanceRecordId() != null && EVENT_ABSENT_FINALIZED.equals(n.getEventType())) {
-            TenantProfileDto centre = tenantService.findSummary(tenantId).orElseThrow();
-            if (!centre.whatsappEnabled()) {
-                throw new ApiException(ErrorCode.CONFLICT, "WhatsApp notifications are disabled for this centre.");
-            }
             Optional<AttendanceRecord> recOpt =
                     attendanceRecordRepository.findByIdAndTenantId(n.getAttendanceRecordId(), tenantId);
             if (recOpt.isPresent() && recOpt.get().getStatus() != AttendanceStatus.ABSENT) {
@@ -328,22 +356,36 @@ public class NotificationService implements StudentCommunicationTabPort {
                 notificationRepository.save(n);
                 return hydrateNotifications(tenantId, List.of(n)).getFirst().dto();
             }
-
-            ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, n.getStudentId());
-            if (!guardianRes.eligible()) {
-                throw new ApiException(ErrorCode.CONFLICT, guardianRes.failureReason());
+        } else {
+            Optional<FailureDetail> guardCancel = evaluatePreDispatchGuards(
+                    tenantId, n.getEventType(), n.getReferenceType(), n.getReferenceId()
+            );
+            if (guardCancel.isPresent()) {
+                n.setStatus(NotificationStatus.CANCELLED);
+                n.setFailureCode(guardCancel.get().code());
+                n.setFailureReason(guardCancel.get().reason());
+                n.setCancelledAt(clock.instant());
+                notificationRepository.save(n);
+                return hydrateNotifications(tenantId, List.of(n)).getFirst().dto();
             }
-            ResolvedTemplateResult templateRes = resolveApprovedTemplate(tenantId, n.getEventType(), guardianRes.languageCode());
-            if (!templateRes.approved()) {
-                throw new ApiException(ErrorCode.CONFLICT, templateRes.failureReason());
-            }
-            n.setGuardianId(guardianRes.guardianId());
-            n.setRecipientPhone(guardianRes.phone());
-            n.setTemplateId(templateRes.template().getId());
-            n.setTemplateName(templateRes.template().getProviderTemplateName());
-            n.setLanguageCode(templateRes.template().getLanguageCode());
-            n.setRenderedMessage(renderBody(templateRes.template().getBodyTemplate(), n.getTemplateParams()));
         }
+
+        ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, n.getStudentId());
+        if (!guardianRes.eligible()) {
+            throw new ApiException(ErrorCode.CONFLICT, guardianRes.failureReason());
+        }
+        ResolvedTemplateResult templateRes = resolveApprovedTemplateForRetry(
+                tenantId, n.getEventType(), guardianRes.languageCode()
+        );
+        if (!templateRes.approved()) {
+            throw new ApiException(ErrorCode.CONFLICT, templateRes.failureReason());
+        }
+        n.setGuardianId(guardianRes.guardianId());
+        n.setRecipientPhone(guardianRes.phone());
+        n.setTemplateId(templateRes.template().getId());
+        n.setTemplateName(templateRes.template().getProviderTemplateName());
+        n.setLanguageCode(templateRes.template().getLanguageCode());
+        n.setRenderedMessage(renderBody(templateRes.template().getBodyTemplate(), n.getTemplateParams()));
 
         Instant now = clock.instant();
         n.setStatus(NotificationStatus.QUEUED);
@@ -395,6 +437,13 @@ public class NotificationService implements StudentCommunicationTabPort {
             return new OutboxConsumeOutcome(0, cancelled);
         }
 
+        if (EVENT_WHATSAPP_NOTIFICATION_REQUESTED.equals(event.getEventType())) {
+            OutboxConsumeOutcome outcome = handleGenericWhatsAppOutbox(event, tenantId, payload);
+            event.setStatus(OutboxStatus.DISPATCHED);
+            outboxEventRepository.save(event);
+            return outcome;
+        }
+
         return new OutboxConsumeOutcome(0, 0);
     }
 
@@ -414,7 +463,7 @@ public class NotificationService implements StudentCommunicationTabPort {
             return DeliveryStepOutcome.SKIPPED;
         }
 
-        // Guard against race with post-finalization attendance edit right before Meta API call
+        // Guard against race with post-finalization edits or settled business state right before Meta API call
         if (notification.getAttendanceRecordId() != null) {
             Optional<AttendanceRecord> recOpt = attendanceRecordRepository
                     .findByIdAndTenantId(notification.getAttendanceRecordId(), notification.getTenantId());
@@ -422,6 +471,21 @@ public class NotificationService implements StudentCommunicationTabPort {
                 notification.setStatus(NotificationStatus.CANCELLED);
                 notification.setFailureCode("ATTENDANCE_CORRECTED");
                 notification.setFailureReason("Cancelled automatically: student is no longer marked ABSENT.");
+                notification.setCancelledAt(now);
+                notificationRepository.save(notification);
+                return DeliveryStepOutcome.CANCELLED;
+            }
+        } else {
+            Optional<FailureDetail> guardCancel = evaluatePreDispatchGuards(
+                    notification.getTenantId(),
+                    notification.getEventType(),
+                    notification.getReferenceType(),
+                    notification.getReferenceId()
+            );
+            if (guardCancel.isPresent()) {
+                notification.setStatus(NotificationStatus.CANCELLED);
+                notification.setFailureCode(guardCancel.get().code());
+                notification.setFailureReason(guardCancel.get().reason());
                 notification.setCancelledAt(now);
                 notificationRepository.save(notification);
                 return DeliveryStepOutcome.CANCELLED;
@@ -628,43 +692,49 @@ public class NotificationService implements StudentCommunicationTabPort {
         return new StudentDtos.CommunicationTabSection("Sprint 6", (int) sentOrBeyond, items);
     }
 
-    // --- Sprint 7 Fee Reminder Dispatch Hook ---
+    // --- Unified Outbox Enqueueing (Sprints 7, 9, 11+) ---
 
-    @Transactional
-    public FeeReminderDispatchOutcome sendFeeReminderNotification(
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID enqueueStudentWhatsApp(EnqueueWhatsAppCommand cmd) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("studentId", cmd.studentId().toString());
+        payload.put("eventType", cmd.eventType());
+        payload.put("templateEventType", StringUtils.hasText(cmd.templateEventType())
+                ? cmd.templateEventType()
+                : resolveTemplateFamily(cmd.eventType()));
+        payload.put("defaultTemplateCode", cmd.defaultTemplateCode());
+        payload.put("defaultTemplateName", cmd.defaultTemplateName());
+        payload.put("defaultBodyTemplate", cmd.defaultBodyTemplate());
+        payload.put("params", cmd.params() != null ? cmd.params() : List.of());
+        if (StringUtils.hasText(cmd.referenceType())) {
+            payload.put("referenceType", cmd.referenceType());
+        }
+        if (cmd.referenceId() != null) {
+            payload.put("referenceId", cmd.referenceId().toString());
+        }
+        String aggType = StringUtils.hasText(cmd.referenceType()) ? cmd.referenceType() : "STUDENT";
+        String aggId = (cmd.referenceId() != null ? cmd.referenceId() : cmd.studentId()).toString();
+        return auditRecorder.enqueueOutboxEvent(
+                cmd.tenantId(),
+                aggType,
+                aggId,
+                EVENT_WHATSAPP_NOTIFICATION_REQUESTED,
+                payload
+        );
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID enqueueFeeReminderOutbox(
             UUID tenantId,
             UUID studentId,
+            UUID invoiceId,
             String reminderType,
             String invoiceNumber,
             BigDecimal amountDue,
             String currencyCode,
-            LocalDate dueDate
+            LocalDate dueDate,
+            String centreName
     ) {
-        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
-        if (centre == null || !centre.whatsappEnabled()) {
-            return new FeeReminderDispatchOutcome(
-                    false, false, null, null, "WHATSAPP_DISABLED",
-                    "WhatsApp notifications are disabled in Centre Settings."
-            );
-        }
-
-        ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, studentId);
-        if (!guardianRes.eligible()) {
-            return new FeeReminderDispatchOutcome(
-                    false, false, null, guardianRes.guardianId(),
-                    guardianRes.failureCode(), guardianRes.failureReason()
-            );
-        }
-
-        NotificationTemplate template = ensureFeeReminderTemplate(tenantId);
-        if (template.getApprovalStatus() != TemplateApprovalStatus.APPROVED) {
-            return new FeeReminderDispatchOutcome(
-                    false, false, null, guardianRes.guardianId(),
-                    "UNAPPROVED_TEMPLATE",
-                    "Fee reminder template '" + template.getCode() + "' is not APPROVED."
-            );
-        }
-
         StudentDtos.StudentBrief studentBrief = studentService
                 .findStudentBriefsForTenant(tenantId, List.of(studentId))
                 .get(studentId);
@@ -675,127 +745,20 @@ public class NotificationService implements StudentCommunicationTabPort {
                 currencyCode,
                 amountDue.setScale(2, RoundingMode.HALF_UP).toPlainString(),
                 dueDate != null ? dueDate.toString() : "",
-                centre.name()
+                centreName
         );
-        return dispatchTemplateNow(
-                tenantId, studentId, guardianRes, template,
-                EVENT_FEE_REMINDER + "_" + reminderType, params
-        );
-    }
-
-    @Transactional
-    public FeeReminderDispatchOutcome sendDirectStudentWhatsApp(
-            UUID tenantId,
-            UUID studentId,
-            String eventType,
-            String templateCode,
-            String templateName,
-            String bodyTemplate,
-            List<String> params
-    ) {
-        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
-        if (centre == null || !centre.whatsappEnabled()) {
-            return new FeeReminderDispatchOutcome(
-                    false, false, null, null, "WHATSAPP_DISABLED",
-                    "WhatsApp notifications are disabled in Centre Settings."
-            );
-        }
-
-        ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, studentId);
-        if (!guardianRes.eligible()) {
-            return new FeeReminderDispatchOutcome(
-                    false, false, null, guardianRes.guardianId(),
-                    guardianRes.failureCode(), guardianRes.failureReason()
-            );
-        }
-
-        NotificationTemplate template = ensureApprovedSystemTemplate(
-                tenantId, eventType, templateCode, templateName, bodyTemplate
-        );
-        if (template.getApprovalStatus() != TemplateApprovalStatus.APPROVED) {
-            return new FeeReminderDispatchOutcome(
-                    false, false, null, guardianRes.guardianId(),
-                    "UNAPPROVED_TEMPLATE",
-                    "Notification template '" + template.getCode() + "' is not APPROVED."
-            );
-        }
-
-        return dispatchTemplateNow(tenantId, studentId, guardianRes, template, eventType, params);
-    }
-
-    private FeeReminderDispatchOutcome dispatchTemplateNow(
-            UUID tenantId,
-            UUID studentId,
-            ResolvedGuardianResult guardianRes,
-            NotificationTemplate template,
-            String fullEventType,
-            List<String> params
-    ) {
-        String rendered = renderBody(template.getBodyTemplate(), params);
-        Instant now = clock.instant();
-
-        Notification n = new Notification();
-        n.setTenantId(tenantId);
-        n.setTemplateId(template.getId());
-        n.setStudentId(studentId);
-        n.setGuardianId(guardianRes.guardianId());
-        n.setChannel("WHATSAPP");
-        n.setEventType(fullEventType);
-        n.setRecipientPhone(guardianRes.phone());
-        n.setTemplateName(template.getProviderTemplateName());
-        n.setLanguageCode(template.getLanguageCode());
-        n.setTemplateParams(params);
-        n.setRenderedMessage(rendered);
-        n.setStatus(NotificationStatus.QUEUED);
-        n.setMaxRetries(properties.resolvedMaxRetries());
-        n.setNextAttemptAt(now);
-        Notification saved = notificationRepository.saveAndFlush(n);
-
-        WhatsAppGateway.SendResult result = whatsAppGateway.sendTemplate(new WhatsAppGateway.SendTemplateCommand(
-                tenantId, saved.getId(), saved.getRecipientPhone(),
-                saved.getTemplateName(), saved.getLanguageCode(), params
-        ));
-
-        NotificationAttempt attempt = new NotificationAttempt();
-        attempt.setTenantId(tenantId);
-        attempt.setNotificationId(saved.getId());
-        attempt.setAttemptNumber(1);
-        attempt.setProviderName(PROVIDER_NAME);
-        attempt.setHttpStatus(result.httpStatus());
-        attempt.setProviderMessageId(result.providerMessageId());
-        attempt.setErrorCode(result.errorCode());
-        attempt.setErrorMessage(result.errorMessage());
-        attempt.setAttemptedAt(now);
-
-        if (result.accepted()) {
-            attempt.setOutcome(AttemptOutcome.ACCEPTED);
-            attemptRepository.save(attempt);
-            saved.setStatus(NotificationStatus.SENT);
-            saved.setProviderMessageId(result.providerMessageId());
-            saved.setSentAt(now);
-            notificationRepository.save(saved);
-            return new FeeReminderDispatchOutcome(true, true, saved.getId(), guardianRes.guardianId(), null, null);
-        }
-
-        attempt.setOutcome(result.retryable() ? AttemptOutcome.TRANSIENT_FAILURE : AttemptOutcome.PERMANENT_FAILURE);
-        attemptRepository.save(attempt);
-        saved.setStatus(NotificationStatus.FAILED);
-        saved.setFailureCode(result.errorCode() != null ? result.errorCode() : "PROVIDER_REJECTED");
-        saved.setFailureReason(result.errorMessage());
-        notificationRepository.save(saved);
-        return new FeeReminderDispatchOutcome(
-                true, false, saved.getId(), guardianRes.guardianId(), saved.getFailureCode(), saved.getFailureReason()
-        );
-    }
-
-    private NotificationTemplate ensureFeeReminderTemplate(UUID tenantId) {
-        return ensureApprovedSystemTemplate(
+        return enqueueStudentWhatsApp(new EnqueueWhatsAppCommand(
                 tenantId,
+                studentId,
+                EVENT_FEE_REMINDER + "_" + reminderType,
                 EVENT_FEE_REMINDER,
                 DEFAULT_FEE_TEMPLATE_CODE,
                 "Fee Due & Overdue Reminder",
-                "Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}})."
-        );
+                "Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}}).",
+                params,
+                "FEE_INVOICE",
+                invoiceId
+        ));
     }
 
     private NotificationTemplate ensureApprovedSystemTemplate(
@@ -805,23 +768,45 @@ public class NotificationService implements StudentCommunicationTabPort {
             String name,
             String bodyTemplate
     ) {
-        return templateRepository
+        String family = resolveTemplateFamily(eventType);
+        Optional<NotificationTemplate> existingByEvent = templateRepository
                 .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
                         tenantId, eventType, "en"
-                )
-                .orElseGet(() -> {
-                    NotificationTemplate t = new NotificationTemplate();
-                    t.setTenantId(tenantId);
-                    t.setCode(code);
-                    t.setName(name);
-                    t.setProviderTemplateName("tutorflow_" + code.toLowerCase(Locale.ROOT));
-                    t.setLanguageCode("en");
-                    t.setEventType(eventType);
-                    t.setBodyTemplate(bodyTemplate);
-                    t.setApprovalStatus(TemplateApprovalStatus.APPROVED);
-                    t.setActive(true);
-                    return templateRepository.saveAndFlush(t);
-                });
+                );
+        if (existingByEvent.isPresent()) {
+            return existingByEvent.get();
+        }
+        if (!family.equals(eventType)) {
+            Optional<NotificationTemplate> existingByFamily = templateRepository
+                    .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
+                            tenantId, family, "en"
+                    );
+            if (existingByFamily.isPresent()) {
+                return existingByFamily.get();
+            }
+        }
+        Optional<NotificationTemplate> existingByCode = templateRepository
+                .findByTenantIdAndCodeIgnoreCaseAndLanguageCode(tenantId, code, "en");
+        if (existingByCode.isPresent()) {
+            return existingByCode.get();
+        }
+
+        NotificationTemplate t = new NotificationTemplate();
+        t.setTenantId(tenantId);
+        t.setCode(code);
+        t.setName(name);
+        t.setProviderTemplateName("tutorflow_" + code.toLowerCase(Locale.ROOT));
+        t.setLanguageCode("en");
+        t.setEventType(family);
+        t.setBodyTemplate(bodyTemplate);
+        t.setApprovalStatus(TemplateApprovalStatus.APPROVED);
+        t.setActive(true);
+        try {
+            return templateRepository.saveAndFlush(t);
+        } catch (DataIntegrityViolationException ex) {
+            return templateRepository.findByTenantIdAndCodeIgnoreCaseAndLanguageCode(tenantId, code, "en")
+                    .orElseThrow(() -> ex);
+        }
     }
 
     public record FeeReminderDispatchOutcome(
@@ -831,6 +816,20 @@ public class NotificationService implements StudentCommunicationTabPort {
             UUID guardianId,
             String failureCode,
             String failureReason
+    ) {
+    }
+
+    public record EnqueueWhatsAppCommand(
+            UUID tenantId,
+            UUID studentId,
+            String eventType,
+            String templateEventType,
+            String defaultTemplateCode,
+            String defaultTemplateName,
+            String defaultBodyTemplate,
+            List<String> params,
+            String referenceType,
+            UUID referenceId
     ) {
     }
 
@@ -853,7 +852,8 @@ public class NotificationService implements StudentCommunicationTabPort {
                     attendanceRecordRepository.findByIdAndTenantId(attendanceRecordId, tenantId);
             if (recOpt.isPresent() && recOpt.get().getStatus() != AttendanceStatus.ABSENT) {
                 return saveDeduplicatedNoGuardianFailure(
-                        event, tenantId, studentId, attendanceRecordId, classSessionId,
+                        event, tenantId, studentId, EVENT_ABSENT_FINALIZED,
+                        attendanceRecordId, classSessionId, "ATTENDANCE_RECORD", attendanceRecordId,
                         List.of(), NotificationStatus.CANCELLED, "ATTENDANCE_CORRECTED",
                         "Attendance updated before WhatsApp queue creation."
                 );
@@ -863,7 +863,8 @@ public class NotificationService implements StudentCommunicationTabPort {
         TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
         if (centre == null || !centre.whatsappEnabled()) {
             return saveDeduplicatedNoGuardianFailure(
-                    event, tenantId, studentId, attendanceRecordId, classSessionId,
+                    event, tenantId, studentId, EVENT_ABSENT_FINALIZED,
+                    attendanceRecordId, classSessionId, "ATTENDANCE_RECORD", attendanceRecordId,
                     List.of(), NotificationStatus.CANCELLED, "WHATSAPP_DISABLED",
                     "WhatsApp notifications are disabled in Centre Settings."
             );
@@ -882,13 +883,15 @@ public class NotificationService implements StudentCommunicationTabPort {
         if (!guardianRes.eligible()) {
             if (guardianRes.guardianId() == null) {
                 return saveDeduplicatedNoGuardianFailure(
-                        event, tenantId, studentId, attendanceRecordId, classSessionId,
+                        event, tenantId, studentId, EVENT_ABSENT_FINALIZED,
+                        attendanceRecordId, classSessionId, "ATTENDANCE_RECORD", attendanceRecordId,
                         params, NotificationStatus.FAILED, guardianRes.failureCode(), guardianRes.failureReason()
                 );
             }
             return saveDeduplicatedGuardianNotification(
-                    event, tenantId, null, studentId, guardianRes.guardianId(), attendanceRecordId,
-                    classSessionId, guardianRes.phone(), null, guardianRes.languageCode(),
+                    event, tenantId, null, studentId, guardianRes.guardianId(), EVENT_ABSENT_FINALIZED,
+                    attendanceRecordId, classSessionId, "ATTENDANCE_RECORD", attendanceRecordId,
+                    guardianRes.phone(), null, guardianRes.languageCode(),
                     params, null, NotificationStatus.FAILED,
                     guardianRes.failureCode(), guardianRes.failureReason()
             );
@@ -899,7 +902,8 @@ public class NotificationService implements StudentCommunicationTabPort {
         if (!templateRes.approved()) {
             return saveDeduplicatedGuardianNotification(
                     event, tenantId, templateRes.template() != null ? templateRes.template().getId() : null,
-                    studentId, guardianRes.guardianId(), attendanceRecordId, classSessionId,
+                    studentId, guardianRes.guardianId(), EVENT_ABSENT_FINALIZED,
+                    attendanceRecordId, classSessionId, "ATTENDANCE_RECORD", attendanceRecordId,
                     guardianRes.phone(),
                     templateRes.template() != null ? templateRes.template().getProviderTemplateName() : DEFAULT_TEMPLATE_CODE,
                     guardianRes.languageCode(),
@@ -911,11 +915,115 @@ public class NotificationService implements StudentCommunicationTabPort {
         NotificationTemplate template = templateRes.template();
         String rendered = renderBody(template.getBodyTemplate(), params);
         return saveDeduplicatedGuardianNotification(
-                event, tenantId, template.getId(), studentId, guardianRes.guardianId(),
-                attendanceRecordId, classSessionId, guardianRes.phone(),
-                template.getProviderTemplateName(), template.getLanguageCode(),
+                event, tenantId, template.getId(), studentId, guardianRes.guardianId(), EVENT_ABSENT_FINALIZED,
+                attendanceRecordId, classSessionId, "ATTENDANCE_RECORD", attendanceRecordId,
+                guardianRes.phone(), template.getProviderTemplateName(), template.getLanguageCode(),
                 params, rendered, NotificationStatus.QUEUED, null, null
         );
+    }
+
+    private OutboxConsumeOutcome handleGenericWhatsAppOutbox(
+            OutboxEvent event,
+            UUID tenantId,
+            Map<String, Object> payload
+    ) {
+        UUID studentId = parseUuid(payload.get("studentId"));
+        String eventType = payload.get("eventType") != null ? payload.get("eventType").toString() : "GENERIC_ALERT";
+        String templateEventType = payload.get("templateEventType") != null
+                ? payload.get("templateEventType").toString()
+                : resolveTemplateFamily(eventType);
+        String defaultTemplateCode = payload.get("defaultTemplateCode") != null
+                ? payload.get("defaultTemplateCode").toString()
+                : null;
+        String defaultTemplateName = payload.get("defaultTemplateName") != null
+                ? payload.get("defaultTemplateName").toString()
+                : null;
+        String defaultBodyTemplate = payload.get("defaultBodyTemplate") != null
+                ? payload.get("defaultBodyTemplate").toString()
+                : null;
+        String referenceType = payload.get("referenceType") != null ? payload.get("referenceType").toString() : null;
+        UUID referenceId = parseUuid(payload.get("referenceId"));
+        List<String> params = extractStringList(payload.get("params"));
+
+        if (studentId == null) {
+            return new OutboxConsumeOutcome(0, 0);
+        }
+
+        Optional<FailureDetail> guardCancel = evaluatePreDispatchGuards(
+                tenantId, eventType, referenceType, referenceId
+        );
+        if (guardCancel.isPresent()) {
+            int created = saveDeduplicatedNoGuardianFailure(
+                    event, tenantId, studentId, eventType,
+                    null, null, referenceType, referenceId,
+                    params, NotificationStatus.CANCELLED, guardCancel.get().code(), guardCancel.get().reason()
+            );
+            return new OutboxConsumeOutcome(0, created);
+        }
+
+        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
+        if (centre == null || !centre.whatsappEnabled()) {
+            int created = saveDeduplicatedNoGuardianFailure(
+                    event, tenantId, studentId, eventType,
+                    null, null, referenceType, referenceId,
+                    params, NotificationStatus.CANCELLED, "WHATSAPP_DISABLED",
+                    "WhatsApp notifications are disabled in Centre Settings."
+            );
+            return new OutboxConsumeOutcome(0, created);
+        }
+
+        ResolvedGuardianResult guardianRes = resolveGuardianTarget(tenantId, studentId);
+        if (!guardianRes.eligible()) {
+            if (guardianRes.guardianId() == null) {
+                int created = saveDeduplicatedNoGuardianFailure(
+                        event, tenantId, studentId, eventType,
+                        null, null, referenceType, referenceId,
+                        params, NotificationStatus.FAILED, guardianRes.failureCode(), guardianRes.failureReason()
+                );
+                return new OutboxConsumeOutcome(created, 0);
+            }
+            int created = saveDeduplicatedGuardianNotification(
+                    event, tenantId, null, studentId, guardianRes.guardianId(), eventType,
+                    null, null, referenceType, referenceId,
+                    guardianRes.phone(), null, guardianRes.languageCode(),
+                    params, null, NotificationStatus.FAILED,
+                    guardianRes.failureCode(), guardianRes.failureReason()
+            );
+            return new OutboxConsumeOutcome(created, 0);
+        }
+
+        ResolvedTemplateResult templateRes = resolveApprovedTemplateWithDefaults(
+                tenantId,
+                eventType,
+                templateEventType,
+                defaultTemplateCode,
+                defaultTemplateName,
+                defaultBodyTemplate,
+                guardianRes.languageCode()
+        );
+        if (!templateRes.approved()) {
+            int created = saveDeduplicatedGuardianNotification(
+                    event, tenantId, templateRes.template() != null ? templateRes.template().getId() : null,
+                    studentId, guardianRes.guardianId(), eventType,
+                    null, null, referenceType, referenceId,
+                    guardianRes.phone(),
+                    templateRes.template() != null ? templateRes.template().getProviderTemplateName() : defaultTemplateCode,
+                    guardianRes.languageCode(),
+                    params, null, NotificationStatus.FAILED,
+                    "UNAPPROVED_TEMPLATE", templateRes.failureReason()
+            );
+            return new OutboxConsumeOutcome(created, 0);
+        }
+
+        NotificationTemplate template = templateRes.template();
+        String rendered = renderBody(template.getBodyTemplate(), params);
+        int created = saveDeduplicatedGuardianNotification(
+                event, tenantId, template.getId(), studentId, guardianRes.guardianId(), eventType,
+                null, null, referenceType, referenceId,
+                guardianRes.phone(), template.getProviderTemplateName(), template.getLanguageCode(),
+                params, rendered, NotificationStatus.QUEUED, null, null
+        );
+        return new OutboxConsumeOutcome(created, 0);
     }
 
     private int handleAbsentSupersededOutbox(UUID tenantId, Map<String, Object> payload) {
@@ -945,8 +1053,11 @@ public class NotificationService implements StudentCommunicationTabPort {
             OutboxEvent event,
             UUID tenantId,
             UUID studentId,
+            String eventType,
             UUID attendanceRecordId,
             UUID classSessionId,
+            String referenceType,
+            UUID referenceId,
             List<String> params,
             NotificationStatus status,
             String failureCode,
@@ -955,8 +1066,9 @@ public class NotificationService implements StudentCommunicationTabPort {
         if (notificationRepository.existsBySourceOutboxEventIdAndGuardianIdIsNull(event.getId())) {
             return 0;
         }
-        Notification n = buildBaseNotification(event, tenantId, null, studentId, null,
-                attendanceRecordId, classSessionId, null, null, "en", params, null, status, failureCode, failureReason);
+        Notification n = buildBaseNotification(event, tenantId, null, studentId, null, eventType,
+                attendanceRecordId, classSessionId, referenceType, referenceId,
+                null, null, "en", params, null, status, failureCode, failureReason);
         try {
             notificationRepository.saveAndFlush(n);
             return 1;
@@ -971,8 +1083,11 @@ public class NotificationService implements StudentCommunicationTabPort {
             UUID templateId,
             UUID studentId,
             UUID guardianId,
+            String eventType,
             UUID attendanceRecordId,
             UUID classSessionId,
+            String referenceType,
+            UUID referenceId,
             String phone,
             String templateName,
             String languageCode,
@@ -985,8 +1100,9 @@ public class NotificationService implements StudentCommunicationTabPort {
         if (notificationRepository.existsBySourceOutboxEventIdAndGuardianId(event.getId(), guardianId)) {
             return 0;
         }
-        Notification n = buildBaseNotification(event, tenantId, templateId, studentId, guardianId,
-                attendanceRecordId, classSessionId, phone, templateName, languageCode, params, rendered,
+        Notification n = buildBaseNotification(event, tenantId, templateId, studentId, guardianId, eventType,
+                attendanceRecordId, classSessionId, referenceType, referenceId,
+                phone, templateName, languageCode, params, rendered,
                 status, failureCode, failureReason);
         try {
             notificationRepository.saveAndFlush(n);
@@ -1002,8 +1118,11 @@ public class NotificationService implements StudentCommunicationTabPort {
             UUID templateId,
             UUID studentId,
             UUID guardianId,
+            String eventType,
             UUID attendanceRecordId,
             UUID classSessionId,
+            String referenceType,
+            UUID referenceId,
             String phone,
             String templateName,
             String languageCode,
@@ -1021,9 +1140,11 @@ public class NotificationService implements StudentCommunicationTabPort {
         n.setGuardianId(guardianId);
         n.setAttendanceRecordId(attendanceRecordId);
         n.setClassSessionId(classSessionId);
+        n.setReferenceType(referenceType);
+        n.setReferenceId(referenceId);
         n.setSourceOutboxEventId(event.getId());
         n.setChannel("WHATSAPP");
-        n.setEventType(EVENT_ABSENT_FINALIZED);
+        n.setEventType(StringUtils.hasText(eventType) ? eventType : EVENT_ABSENT_FINALIZED);
         n.setRecipientPhone(phone);
         n.setTemplateName(templateName);
         n.setLanguageCode(languageCode != null ? languageCode : "en");
@@ -1099,6 +1220,61 @@ public class NotificationService implements StudentCommunicationTabPort {
 
     private ResolvedTemplateResult resolveApprovedTemplate(UUID tenantId, String eventType, String lang) {
         ensureDefaultAbsentTemplateIfEmpty(tenantId);
+        return resolveApprovedTemplateForEventType(tenantId, eventType, lang);
+    }
+
+    private ResolvedTemplateResult resolveApprovedTemplateForRetry(UUID tenantId, String eventType, String lang) {
+        if (EVENT_ABSENT_FINALIZED.equals(eventType)) {
+            return resolveApprovedTemplate(tenantId, eventType, lang);
+        }
+        ResolvedTemplateResult exact = resolveApprovedTemplateForEventType(tenantId, eventType, lang);
+        if (exact.approved() || exact.template() != null) {
+            return exact;
+        }
+        String family = resolveTemplateFamily(eventType);
+        if (!family.equals(eventType)) {
+            return resolveApprovedTemplateForEventType(tenantId, family, lang);
+        }
+        return exact;
+    }
+
+    private ResolvedTemplateResult resolveApprovedTemplateWithDefaults(
+            UUID tenantId,
+            String eventType,
+            String templateEventType,
+            String defaultTemplateCode,
+            String defaultTemplateName,
+            String defaultBodyTemplate,
+            String lang
+    ) {
+        ResolvedTemplateResult exact = resolveApprovedTemplateForEventType(tenantId, eventType, lang);
+        if (exact.approved() || exact.template() != null) {
+            return exact;
+        }
+        String family = StringUtils.hasText(templateEventType) ? templateEventType : resolveTemplateFamily(eventType);
+        if (!family.equals(eventType)) {
+            ResolvedTemplateResult familyRes = resolveApprovedTemplateForEventType(tenantId, family, lang);
+            if (familyRes.approved() || familyRes.template() != null) {
+                return familyRes;
+            }
+        }
+        if (StringUtils.hasText(defaultTemplateCode) && StringUtils.hasText(defaultBodyTemplate)) {
+            ensureApprovedSystemTemplate(
+                    tenantId,
+                    family,
+                    defaultTemplateCode,
+                    StringUtils.hasText(defaultTemplateName) ? defaultTemplateName : defaultTemplateCode,
+                    defaultBodyTemplate
+            );
+            ResolvedTemplateResult afterSeed = resolveApprovedTemplateForEventType(tenantId, family, lang);
+            if (afterSeed.approved() || afterSeed.template() != null) {
+                return afterSeed;
+            }
+        }
+        return exact;
+    }
+
+    private ResolvedTemplateResult resolveApprovedTemplateForEventType(UUID tenantId, String eventType, String lang) {
         Optional<NotificationTemplate> langMatch = templateRepository
                 .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
                         tenantId, eventType, lang
@@ -1126,6 +1302,58 @@ public class NotificationService implements StudentCommunicationTabPort {
                 false, null,
                 "No active APPROVED WhatsApp template is configured for event " + eventType + "."
         );
+    }
+
+    private Optional<FailureDetail> evaluatePreDispatchGuards(
+            UUID tenantId,
+            String eventType,
+            String referenceType,
+            UUID referenceId
+    ) {
+        if (!StringUtils.hasText(referenceType) || referenceId == null) {
+            return Optional.empty();
+        }
+        for (NotificationPreDispatchGuard guard : preDispatchGuards) {
+            Optional<String> reasonOpt = guard.checkCancellationReason(tenantId, eventType, referenceType, referenceId);
+            if (reasonOpt.isPresent() && StringUtils.hasText(reasonOpt.get())) {
+                String raw = reasonOpt.get().trim();
+                int idx = raw.indexOf(':');
+                if (idx > 0 && idx < 48) {
+                    String code = raw.substring(0, idx).trim();
+                    String detail = raw.substring(idx + 1).trim();
+                    return Optional.of(new FailureDetail(code, StringUtils.hasText(detail) ? detail : raw));
+                }
+                return Optional.of(new FailureDetail("PRE_DISPATCH_CANCELLED", raw));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String resolveTemplateFamily(String eventType) {
+        if (!StringUtils.hasText(eventType)) {
+            return EVENT_ABSENT_FINALIZED;
+        }
+        if (eventType.startsWith(EVENT_FEE_REMINDER + "_")) {
+            return EVENT_FEE_REMINDER;
+        }
+        if (eventType.startsWith(EVENT_ANNOUNCEMENT + "_")) {
+            return EVENT_ANNOUNCEMENT;
+        }
+        if (eventType.startsWith("SCHEDULE_REMINDER_") || "SCHEDULED_FEE_REMINDER".equals(eventType)) {
+            return "SCHEDULE_REMINDER";
+        }
+        return eventType;
+    }
+
+    private static List<String> extractStringList(Object raw) {
+        if (!(raw instanceof Collection<?> col)) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(col.size());
+        for (Object item : col) {
+            out.add(item != null ? item.toString() : "");
+        }
+        return out;
     }
 
     private void ensureDefaultAbsentTemplateIfEmpty(UUID tenantId) {
@@ -1275,6 +1503,9 @@ public class NotificationService implements StudentCommunicationTabPort {
     private static TenantContext requireContext() {
         return TenantContextHolder.get()
                 .orElseThrow(() -> new IllegalStateException("Authenticated tenant context is missing."));
+    }
+
+    private record FailureDetail(String code, String reason) {
     }
 
     private record NotificationDtoProjection(NotificationDtos.NotificationDto dto) {

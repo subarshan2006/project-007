@@ -30,6 +30,17 @@ spring:
     time-zone: UTC
     serialization:
       write-dates-as-timestamps: false
+  mail:
+    host: ${TUTORFLOW_MAIL_HOST:}
+    port: ${TUTORFLOW_MAIL_PORT:587}
+    username: ${TUTORFLOW_MAIL_USERNAME:}
+    password: ${TUTORFLOW_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${TUTORFLOW_MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${TUTORFLOW_MAIL_STARTTLS:true}
 
 server:
   port: ${SERVER_PORT:8080}
@@ -45,6 +56,9 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+  health:
+    mail:
+      enabled: ${TUTORFLOW_MAIL_ENABLED:false}
 
 springdoc:
   api-docs:
@@ -81,5 +95,15 @@ tutorflow:
     scheduler-enabled: ${TUTORFLOW_WHATSAPP_SCHEDULER_ENABLED:true}
     max-retries: 3
     base-retry-delay-seconds: 30
+  scheduler:
+    enabled: ${TUTORFLOW_SCHEDULER_ENABLED:true}
+    announcements-poll-delay-ms: ${TUTORFLOW_SCHEDULER_ANNOUNCEMENTS_POLL_MS:60000}
+    fee-reminders-cron: ${TUTORFLOW_SCHEDULER_FEE_REMINDERS_CRON:0 15 8 * * *}
+    academic-reminders-cron: ${TUTORFLOW_SCHEDULER_ACADEMIC_REMINDERS_CRON:0 30 8 * * *}
+  mail:
+    enabled: ${TUTORFLOW_MAIL_ENABLED:false}
+    from-address: ${TUTORFLOW_MAIL_FROM_ADDRESS:noreply@tutorflow.local}
+    from-name: ${TUTORFLOW_MAIL_FROM_NAME:TutorFlow}
+    frontend-base-url: ${TUTORFLOW_FRONTEND_BASE_URL:http://localhost:5173}
   startup:
     fail-on-missing-env: true

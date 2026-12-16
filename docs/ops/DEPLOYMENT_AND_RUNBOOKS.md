@@ -14,13 +14,16 @@ When `SPRING_PROFILES_ACTIVE=prod`:
    - `tutorflow.auth.expose-dev-tokens` is `true`.
    - `tutorflow.cors.allowed-origins` contains wildcard `*`.
    - `tutorflow.whatsapp.mode=CLOUD_API` lacks non-placeholder `app-secret` and `access-token`.
+   - `tutorflow.mail.enabled=true` lacks live `TUTORFLOW_MAIL_HOST` or uses a `.local` `from-address`.
 3. `server.forward-headers-strategy=framework` ensures client IP extraction for rate limiting and HTTPS scheme detection behind TLS reverse proxies.
+4. **TLS Certificate Wiring:** Uncomment the `443` server block in [`deploy/nginx/tutorflow.conf`](../../deploy/nginx/tutorflow.conf) and the `./deploy/certs:/etc/nginx/certs:ro` volume mount in [`docker-compose.prod.yml`](../../docker-compose.prod.yml) when terminating TLS directly in Nginx.
 
 ## 3. Monitoring, Structured Logging & Alert Thresholds
 - **Structured Logging:** Every log line emits UTC ISO timestamp, thread, `corr=<correlationId>` (`X-Request-Id`), and `tenant=<tenantId>` via `CorrelationIdFilter` and `TenantContextHolder`.
 - **Health Endpoints:**
   - Public liveness probe: `GET /api/v1/system/health` (`{"status":"UP"}`) & `/actuator/health`.
   - Operational monitoring telemetry (`CENTRE_MANAGE` or `SETTINGS_MANAGE`): `GET /api/v1/system/monitoring` returns `alertState` (`HEALTHY` vs `ATTENTION_REQUIRED`), `pendingOutboxCount`, `failedOutboxCount`, `queuedNotificationsCount`, `failedNotificationsCount`, and `ledgerReconciled`.
+  - Recent background scheduler runs (`CENTRE_MANAGE` or `SETTINGS_MANAGE`): `GET /api/v1/system/jobs` returns recent `FEE_REMINDERS_DAILY`, `ACADEMIC_REMINDERS_DAILY`, and `SCHEDULED_ANNOUNCEMENTS_DISPATCH` executions from `background_job_logs`.
 - **Recommended Production Alert Rules:**
   - **P1 Critical:** `/api/v1/system/health` fails 3 consecutive probes OR `ledgerReconciled == false`.
   - **P2 High:** `failedOutboxCount > 0` or `failedNotificationsCount > 10` within 15 minutes.
@@ -31,6 +34,10 @@ When `SPRING_PROFILES_ACTIVE=prod`:
   - Produces compressed `pg_dump --format=custom` artifacts + `.sha256` integrity manifests and prunes archives older than `RETENTION_DAYS` (default `14`).
 - **Restore Drill Script:** [`scripts/ops/restore_verify_drill.sh`](../../scripts/ops/restore_verify_drill.sh)
   - Verifies `.sha256` checksum, creates an ephemeral drill DB, executes `pg_restore --no-owner --no-privileges --exit-on-error`, checks Flyway schema version + row parity (`tenants`, `students`), and drops the scratch database cleanly.
+- **Suggested Nightly Host Cron Schedule (UTC):**
+  ```cron
+  0 2 * * * PGHOST=127.0.0.1 PGPORT=5432 PGUSER=tutorflow PGDATABASE=tutorflow BACKUP_DIR=/var/backups/tutorflow /opt/tutorflow/scripts/ops/backup_postgres.sh >> /var/log/tutorflow-backup.log 2>&1
+  ```
 
 ## 5. Incident Recovery Runbooks
 - **DB Outage / Connection Exhaustion:**

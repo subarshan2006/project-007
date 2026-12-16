@@ -22,18 +22,25 @@ public class EnvironmentStartupValidator implements InitializingBean {
     private final Environment environment;
     private final TutorFlowProperties properties;
     private final AuthProperties authProperties;
+    private final MailProperties mailProperties;
 
     public EnvironmentStartupValidator(Environment environment, TutorFlowProperties properties) {
-        this(environment, properties, (AuthProperties) null);
+        this(environment, properties, (AuthProperties) null, (MailProperties) null);
     }
 
     @Autowired
     public EnvironmentStartupValidator(
             Environment environment,
             TutorFlowProperties properties,
-            ObjectProvider<AuthProperties> authPropertiesProvider
+            ObjectProvider<AuthProperties> authPropertiesProvider,
+            ObjectProvider<MailProperties> mailPropertiesProvider
     ) {
-        this(environment, properties, authPropertiesProvider != null ? authPropertiesProvider.getIfAvailable() : null);
+        this(
+                environment,
+                properties,
+                authPropertiesProvider != null ? authPropertiesProvider.getIfAvailable() : null,
+                mailPropertiesProvider != null ? mailPropertiesProvider.getIfAvailable() : null
+        );
     }
 
     EnvironmentStartupValidator(
@@ -41,9 +48,19 @@ public class EnvironmentStartupValidator implements InitializingBean {
             TutorFlowProperties properties,
             AuthProperties authProperties
     ) {
+        this(environment, properties, authProperties, null);
+    }
+
+    EnvironmentStartupValidator(
+            Environment environment,
+            TutorFlowProperties properties,
+            AuthProperties authProperties,
+            MailProperties mailProperties
+    ) {
         this.environment = environment;
         this.properties = properties;
         this.authProperties = authProperties;
+        this.mailProperties = mailProperties;
     }
 
     @Override
@@ -105,6 +122,20 @@ public class EnvironmentStartupValidator implements InitializingBean {
                         || !StringUtils.hasText(accessToken)) {
                     throw new IllegalStateException(
                             "Production startup aborted: CLOUD_API mode requires live TUTORFLOW_WHATSAPP_APP_SECRET and TUTORFLOW_WHATSAPP_ACCESS_TOKEN."
+                    );
+                }
+            }
+            if (mailProperties != null && mailProperties.enabled()) {
+                String mailHost = environment.getProperty("spring.mail.host", "");
+                if (!StringUtils.hasText(mailHost) || mailHost.endsWith(".local")) {
+                    throw new IllegalStateException(
+                            "Production startup aborted: enabled SMTP mail delivery requires live TUTORFLOW_MAIL_HOST."
+                    );
+                }
+                if (!StringUtils.hasText(mailProperties.fromAddress())
+                        || mailProperties.fromAddress().endsWith(".local")) {
+                    throw new IllegalStateException(
+                            "Production startup aborted: enabled SMTP mail delivery requires non-local TUTORFLOW_MAIL_FROM_ADDRESS."
                     );
                 }
             }

@@ -147,8 +147,18 @@ public class AcademicAndAnnouncementController {
         return ResponseEntity.ok(academicService.recordOrReviseResults(
                 testId,
                 Boolean.TRUE.equals(req.publishTest()),
+                req.notifyParents(),
                 entries
         ));
+    }
+
+    @PostMapping("/api/v1/academics/tests/{testId}/notify-results")
+    @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ACADEMICS_APPROVE_AI')")
+    @Operation(summary = "Send published test results to eligible parents via WhatsApp outbox")
+    public ResponseEntity<AcademicDtos.TestResultNotificationSummary> notifyPublishedResults(
+            @PathVariable UUID testId
+    ) {
+        return ResponseEntity.ok(academicService.notifyPublishedTestResults(testId));
     }
 
     @GetMapping("/api/v1/academics/tests/{testId}/revisions")
@@ -255,6 +265,13 @@ public class AcademicAndAnnouncementController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    @PostMapping("/api/v1/announcements/dispatch-due")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('BATCH_MANAGE') or hasAuthority('ACADEMICS_MANAGE')")
+    @Operation(summary = "Dispatch scheduled announcements whose scheduled_for timestamp is due")
+    public ResponseEntity<AcademicDtos.AnnouncementDispatchSummary> dispatchDueAnnouncements() {
+        return ResponseEntity.ok(announcementService.dispatchDueScheduledAnnouncementsForCurrentTenant());
+    }
+
     @GetMapping("/api/v1/announcements/reminders")
     @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('BATCH_MANAGE') or hasAuthority('ACADEMICS_MANAGE') or hasAuthority('FEES_MANAGE')")
     @Operation(summary = "List scheduled multi-category reminders")
@@ -315,6 +332,7 @@ public class AcademicAndAnnouncementController {
 
     public record RecordResultsRequest(
             Boolean publishTest,
+            Boolean notifyParents,
             @NotEmpty @Valid List<ResultEntryRequest> entries
     ) {
     }

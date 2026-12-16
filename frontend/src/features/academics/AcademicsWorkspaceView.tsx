@@ -23,6 +23,7 @@ import {
   createAnnouncement,
   createManualRemark,
   createTest,
+  dispatchDueAnnouncements,
   type EnrollmentOption,
   evaluateReminders,
   generateAiDraftRemark,
@@ -37,6 +38,7 @@ import {
   listTestResults,
   listTestRevisions,
   listTests,
+  notifyTestResults,
   recordTestResults,
   reviewRemark,
   type ScheduledReminderDto,
@@ -91,6 +93,7 @@ export function AcademicsWorkspaceView() {
   const [marksDraft, setMarksDraft] = useState<Record<string, string>>({});
   const [statusDraft, setStatusDraft] = useState<Record<string, TestAttendanceStatus>>({});
   const [revisionReason, setRevisionReason] = useState<string>('');
+  const [notifyParentsOnResultSave, setNotifyParentsOnResultSave] = useState<boolean>(true);
 
   // Create test form
   const [testTitle, setTestTitle] = useState<string>('');
@@ -113,6 +116,8 @@ export function AcademicsWorkspaceView() {
   const [annBody, setAnnBody] = useState<string>('');
   const [annScope, setAnnScope] = useState<AnnouncementScope>(canSendCentreWide ? 'CENTRE_WIDE' : 'BATCH');
   const [annCategory, setAnnCategory] = useState<AnnouncementCategory>('GENERAL');
+  const [annDispatchNow, setAnnDispatchNow] = useState<boolean>(true);
+  const [annScheduledFor, setAnnScheduledFor] = useState<string>('');
 
   const [loading, setLoading] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -260,7 +265,11 @@ export function AcademicsWorkspaceView() {
           revisionReason: revisionReason.trim() || undefined,
         };
       });
-      const updatedResults = await recordTestResults(selectedTest.id, { publishTest, entries });
+      const updatedResults = await recordTestResults(selectedTest.id, {
+        publishTest,
+        notifyParents: notifyParentsOnResultSave,
+        entries,
+      });
       setTestResults(updatedResults);
       const [refreshedTests, updatedRevs] = await Promise.all([
         listTests(selectedBatchId || undefined),
@@ -271,9 +280,27 @@ export function AcademicsWorkspaceView() {
       if (refreshedSelected) setSelectedTest(refreshedSelected);
       setTestRevisions(updatedRevs);
       setRevisionReason('');
-      setStatusMessage(publishTest ? 'Test scores saved & published.' : 'Test scores updated.');
+      setStatusMessage(
+        publishTest
+          ? `Test scores saved & published${notifyParentsOnResultSave ? ' (WhatsApp results queued).' : '.'}`
+          : 'Test scores updated.'
+      );
     } catch (err) {
       setErrorMessage(err instanceof ApiError ? err.message : 'Failed to save test results.');
+    }
+  };
+
+  const handleNotifyResults = async () => {
+    if (!selectedTest) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const summary = await notifyTestResults(selectedTest.id);
+      setStatusMessage(
+        `Result alerts processed (${summary.eligibleCount} eligible): ${summary.sentCount} sent, ${summary.queuedCount} queued, ${summary.skippedOrFailedCount} skipped/failed.`
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof ApiError ? err.message : 'Unable to send test results to parents.');
     }
   };
 
@@ -366,16 +393,33 @@ export function AcademicsWorkspaceView() {
         audienceScope: annScope,
         batchId: annScope === 'BATCH' ? selectedBatchId : undefined,
         category: annCategory,
-        dispatchNow: true,
+        scheduledFor: !annDispatchNow && annScheduledFor ? new Date(annScheduledFor).toISOString() : undefined,
+        dispatchNow: annDispatchNow,
       });
       setAnnouncements((prev) => [created, ...prev]);
       setAnnTitle('');
       setAnnBody('');
+      setAnnScheduledFor('');
       setStatusMessage(
-        `Announcement dispatched: ${created.sentCount} sent, ${created.skippedInactiveCount} inactive skipped, ${created.skippedOptOutCount} opted-out skipped.`
+        annDispatchNow
+          ? `Announcement dispatched: ${created.sentCount} sent, ${created.skippedInactiveCount} inactive skipped, ${created.skippedOptOutCount} opted-out skipped.`
+          : `Announcement scheduled (${created.totalTargeted} targeted) for ${created.scheduledFor}.`
       );
     } catch (err) {
       setErrorMessage(err instanceof ApiError ? err.message : 'Announcement dispatch failed.');
+    }
+  };
+
+  const handleDispatchDueAnnouncements = async () => {
+    setErrorMessage(null);
+    try {
+      const summary = await dispatchDueAnnouncements();
+      setAnnouncements(await listAnnouncements());
+      setStatusMessage(
+        `Due announcements processed: ${summary.announcementsDispatched} dispatched, ${summary.sentCount} sent, ${summary.queuedCount} queued, ${summary.skippedCount} skipped.`
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof ApiError ? err.message : 'Unable to dispatch scheduled announcements.');
     }
   };
 
@@ -697,23 +741,42 @@ export function AcademicsWorkspaceView() {
                     )}
 
                     {selectedTest.status !== 'CANCELLED' && (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveResults(false)}
-                          className="rounded-lg border border-[var(--tf-border-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--tf-navy-900)]"
-                        >
-                          Save Scores
-                        </button>
-                        {selectedTest.status === 'DRAFT' && (
+                      <div className="space-y-2.5">
+                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--tf-text-primary)]">
+                          <input
+                            type="checkbox"
+                            checked={notifyParentsOnResultSave}
+                            onChange={(e) => setNotifyParentsOnResultSave(e.target.checked)}
+                          />
+                          Notify eligible parents via WhatsApp when publishing or revising results
+                        </label>
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
-                            onClick={() => void handleSaveResults(true)}
-                            className="rounded-lg bg-[var(--tf-blue-600)] px-3.5 py-2 text-xs font-semibold text-white"
+                            onClick={() => void handleSaveResults(false)}
+                            className="rounded-lg border border-[var(--tf-border-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--tf-navy-900)]"
                           >
-                            Save & Publish Test
+                            Save Scores
                           </button>
-                        )}
+                          {selectedTest.status === 'DRAFT' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveResults(true)}
+                              className="rounded-lg bg-[var(--tf-blue-600)] px-3.5 py-2 text-xs font-semibold text-white"
+                            >
+                              Save & Publish Test
+                            </button>
+                          )}
+                          {selectedTest.status === 'PUBLISHED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleNotifyResults()}
+                              className="rounded-lg bg-[var(--tf-navy-800)] px-3.5 py-2 text-xs font-semibold text-white"
+                            >
+                              Send Results to Parents
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -971,28 +1034,67 @@ export function AcademicsWorkspaceView() {
                 onChange={(e) => setAnnBody(e.target.value)}
                 className="w-full rounded-lg border border-[var(--tf-border-subtle)] px-3 py-2 text-sm"
               />
+              <div className="space-y-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] p-3 text-xs">
+                <label className="flex items-center gap-2 font-medium text-[var(--tf-text-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={annDispatchNow}
+                    onChange={(e) => setAnnDispatchNow(e.target.checked)}
+                  />
+                  Send immediately (uncheck to schedule for a future date/time)
+                </label>
+                {!annDispatchNow && (
+                  <div>
+                    <label htmlFor="ann-scheduled-for" className="block text-[11px] font-semibold text-[var(--tf-text-secondary)]">
+                      Schedule Dispatch Time
+                    </label>
+                    <input
+                      id="ann-scheduled-for"
+                      type="datetime-local"
+                      required
+                      value={annScheduledFor}
+                      onChange={(e) => setAnnScheduledFor(e.target.value)}
+                      className="mt-1 w-full rounded border border-[var(--tf-border-input)] bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
               <button
                 type="submit"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-blue-600)] px-4 py-2 text-xs font-semibold text-white"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                Dispatch Announcement
+                {annDispatchNow ? 'Dispatch Announcement' : 'Schedule Announcement'}
               </button>
             </form>
 
             <div className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-4 space-y-2">
-              <h3 className="text-xs font-bold uppercase text-[var(--tf-text-secondary)]">
-                Recent Announcements ({announcements.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase text-[var(--tf-text-secondary)]">
+                  Recent Announcements ({announcements.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => void handleDispatchDueAnnouncements()}
+                  className="rounded border border-[var(--tf-blue-600)] bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--tf-blue-700)] hover:bg-[#EFF6FF]"
+                >
+                  Dispatch Due Now
+                </button>
+              </div>
               {announcements.map((a) => (
                 <div key={a.id} className="rounded-lg border border-[var(--tf-border-subtle)] p-3 text-xs space-y-1">
-                  <div className="flex justify-between font-bold text-[var(--tf-navy-900)]">
+                  <div className="flex flex-wrap justify-between gap-2 font-bold text-[var(--tf-navy-900)]">
                     <span>{a.title}</span>
-                    <span>{a.audienceScope}</span>
+                    <span className="font-mono text-[11px]">
+                      {a.audienceScope} • {a.status}
+                    </span>
                   </div>
                   <p className="text-[var(--tf-text-secondary)]">{a.messageBody}</p>
                   <div className="text-[11px] font-semibold text-[var(--tf-navy-800)]">
                     Sent: {a.sentCount} • Skipped Inactive: {a.skippedInactiveCount} • Skipped Opt-Out: {a.skippedOptOutCount}
+                  </div>
+                  <div className="font-mono text-[10px] text-[var(--tf-text-muted)]">
+                    Scheduled: {a.scheduledFor}
                   </div>
                 </div>
               ))}
@@ -1027,6 +1129,9 @@ export function AcademicsWorkspaceView() {
                     <div>
                       <span className="font-bold text-[var(--tf-navy-900)]">[{rem.reminderKind}]</span>{' '}
                       {rem.messageSummary}
+                      <div className="text-[10px] text-[var(--tf-text-muted)] mt-0.5">
+                        Channel: {rem.channel} • Dispatched: {rem.dispatchedCount}
+                      </div>
                     </div>
                     <span className="font-semibold shrink-0">{rem.status}</span>
                   </li>

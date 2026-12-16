@@ -17,4 +17,10 @@ public interface FeeReminderRepository extends JpaRepository<FeeReminder, UUID> 
             ReminderStage reminderType,
             LocalDate scheduledDate
     );
+
+    boolean existsByTenantIdAndInvoiceIdAndScheduledDate(
+            UUID tenantId,
+            UUID invoiceId,
+            LocalDate scheduledDate
+    );
 }

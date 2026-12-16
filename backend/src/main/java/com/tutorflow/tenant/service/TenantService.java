@@ -113,6 +113,16 @@ public class TenantService {
     }
 
     @Transactional(readOnly = true)
+    public List<TenantProfileDto> listActiveCentres() {
+        return tenantRepository.findByStatus(TenantStatus.ACTIVE).stream()
+                .map(tenant -> TenantProfileDto.from(
+                        tenant,
+                        tenantSettingsRepository.findByTenantId(tenant.getId()).orElse(null)
+                ))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public Optional<TenantProfileDto> findSummary(UUID tenantId) {
         return tenantRepository.findById(tenantId)
                 .map(tenant -> TenantProfileDto.from(

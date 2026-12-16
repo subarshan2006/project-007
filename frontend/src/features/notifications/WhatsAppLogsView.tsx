@@ -51,10 +51,49 @@ const STATUS_FILTERS: Array<{ label: string; value: NotificationStatus | '' }> =
   { label: 'Cancelled', value: 'CANCELLED' },
 ];
 
+const EVENT_TYPE_OPTIONS: Array<{ label: string; value: string; placeholderHint: string }> = [
+  {
+    label: 'Absent Attendance',
+    value: 'ATTENDANCE_ABSENT_FINALIZED',
+    placeholderHint: '{{1}} student, {{2}} batch, {{3}} date, {{4}} centre',
+  },
+  {
+    label: 'Fee Reminder',
+    value: 'FEE_REMINDER',
+    placeholderHint: '{{1}} student, {{2}} invoice, {{3}} currency, {{4}} amount, {{5}} dueDate, {{6}} centre',
+  },
+  {
+    label: 'Payment Confirmation',
+    value: 'PAYMENT_CONFIRMATION',
+    placeholderHint: '{{1}} currency, {{2}} amount, {{3}} student, {{4}} receipt, {{5}} currency, {{6}} balance, {{7}} centre',
+  },
+  {
+    label: 'Exam / Test Result',
+    value: 'TEST_RESULT_PUBLISHED',
+    placeholderHint: '{{1}} student, {{2}} marks, {{3}} maxMarks, {{4}} %, {{5}} grade, {{6}} subject, {{7}} test, {{8}} centre',
+  },
+  {
+    label: 'Academic Remark',
+    value: 'ACADEMIC_REMARK',
+    placeholderHint: '{{1}} student, {{2}} centre, {{3}} remark text',
+  },
+  {
+    label: 'Announcement',
+    value: 'ANNOUNCEMENT',
+    placeholderHint: '{{1}} centre, {{2}} title, {{3}} message body',
+  },
+  {
+    label: 'Scheduled Fee Reminder',
+    value: 'SCHEDULED_FEE_REMINDER',
+    placeholderHint: '{{1}} centre, {{2}} reminder summary',
+  },
+];
+
 export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => void }) {
   const [dashboard, setDashboard] = useState<DeliveryDashboardResponse | null>(null);
   const [templates, setTemplates] = useState<NotificationTemplateDto[]>([]);
   const [statusFilter, setStatusFilter] = useState<NotificationStatus | ''>('');
+  const [eventTypeFilter, setEventTypeFilter] = useState<string>('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [dispatching, setDispatching] = useState(false);
@@ -66,6 +105,7 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
   const [tplName, setTplName] = useState('');
   const [tplProviderName, setTplProviderName] = useState('');
   const [tplLanguage, setTplLanguage] = useState('en');
+  const [tplEventType, setTplEventType] = useState('ATTENDANCE_ABSENT_FINALIZED');
   const [tplBody, setTplBody] = useState(
     'Hello, {{1}} was marked absent for {{2}} on {{3}} ({{4}}).'
   );
@@ -78,7 +118,12 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
     setLoading(true);
     try {
       const [dashRes, tplList] = await Promise.all([
-        fetchDeliveryDashboard({ status: statusFilter, page, size: 15 }),
+        fetchDeliveryDashboard({
+          status: statusFilter,
+          eventType: eventTypeFilter || undefined,
+          page,
+          size: 15,
+        }),
         fetchNotificationTemplates(),
       ]);
       setDashboard(dashRes);
@@ -91,7 +136,7 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter]);
+  }, [eventTypeFilter, page, statusFilter]);
 
   useEffect(() => {
     void loadData();
@@ -170,7 +215,7 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
         name: tplName,
         providerTemplateName: tplProviderName,
         languageCode: tplLanguage,
-        eventType: 'ATTENDANCE_ABSENT_FINALIZED',
+        eventType: tplEventType,
         bodyTemplate: tplBody,
         approvalStatus: tplInitialStatus,
         active: true,
@@ -202,7 +247,7 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
             WhatsApp Automation & Delivery Logs
           </h1>
           <p className="text-sm text-[var(--tf-text-secondary)]">
-            Track absent alerts across all lifecycle states, inspect delivery failures, and manage approved Cloud API templates.
+            Track attendance, fee, academic, and announcement WhatsApp deliveries across all lifecycle states and manage approved Cloud API templates.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -300,27 +345,45 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
             Delivery Logs ({dashboard?.totalElements ?? 0})
           </h2>
 
-          <div className="flex flex-wrap gap-1.5">
-            {STATUS_FILTERS.map((f) => {
-              const active = statusFilter === f.value;
-              return (
-                <button
-                  key={f.label}
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter(f.value);
-                    setPage(0);
-                  }}
-                  className={`rounded-lg px-3 py-1 text-xs font-semibold border transition ${
-                    active
-                      ? 'bg-[var(--tf-navy-800)] text-white border-[var(--tf-navy-800)]'
-                      : 'bg-white text-[var(--tf-text-secondary)] border-[var(--tf-border-input)] hover:bg-[var(--tf-bg-subtle)]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by notification category"
+              value={eventTypeFilter}
+              onChange={(e) => {
+                setEventTypeFilter(e.target.value);
+                setPage(0);
+              }}
+              className="rounded-lg border border-[var(--tf-border-input)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--tf-navy-800)]"
+            >
+              <option value="">All Categories</option>
+              {EVENT_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <div className="flex flex-wrap gap-1.5">
+              {STATUS_FILTERS.map((f) => {
+                const active = statusFilter === f.value;
+                return (
+                  <button
+                    key={f.label}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(f.value);
+                      setPage(0);
+                    }}
+                    className={`rounded-lg px-3 py-1 text-xs font-semibold border transition ${
+                      active
+                        ? 'bg-[var(--tf-navy-800)] text-white border-[var(--tf-navy-800)]'
+                        : 'bg-white text-[var(--tf-text-secondary)] border-[var(--tf-border-input)] hover:bg-[var(--tf-bg-subtle)]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -340,6 +403,9 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-[var(--tf-navy-900)]">
                         {item.studentName}
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--tf-blue-700)] border border-[var(--tf-border-subtle)]">
+                        {item.eventType}
                       </span>
                       {item.guardianName && (
                         <span className="text-xs text-[var(--tf-text-secondary)]">
@@ -489,7 +555,24 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
                 className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-1.5 text-sm font-mono"
               />
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+              <div>
+                <label htmlFor="tpl-event-type" className="block text-xs font-semibold text-[var(--tf-text-primary)]">
+                  Event Type
+                </label>
+                <select
+                  id="tpl-event-type"
+                  value={tplEventType}
+                  onChange={(e) => setTplEventType(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-2.5 py-1.5 text-sm"
+                >
+                  {EVENT_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label htmlFor="tpl-lang" className="block text-xs font-semibold text-[var(--tf-text-primary)]">
                   Language
@@ -521,7 +604,7 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="tpl-body" className="block text-xs font-semibold text-[var(--tf-text-primary)]">
-                Body Template ({'{{1}}'} student, {'{{2}}'} batch, {'{{3}}'} date, {'{{4}}'} centre)
+                Body Template ({EVENT_TYPE_OPTIONS.find((o) => o.value === tplEventType)?.placeholderHint ?? '{{1}}'})
               </label>
               <textarea
                 id="tpl-body"
@@ -558,6 +641,9 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
                   <span className="text-sm font-medium text-[var(--tf-text-primary)]">{tpl.name}</span>
                   <span className="font-mono text-xs text-[var(--tf-text-muted)]">
                     [{tpl.languageCode}]
+                  </span>
+                  <span className="rounded bg-[var(--tf-bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--tf-text-secondary)]">
+                    {tpl.eventType}
                   </span>
                   <StatusBadge tone={TEMPLATE_BADGE_TONE[tpl.approvalStatus]}>
                     {tpl.approvalStatus}
