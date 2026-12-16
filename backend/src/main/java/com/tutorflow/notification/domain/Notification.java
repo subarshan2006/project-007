@@ -40,6 +40,12 @@ public class Notification extends BaseTenantEntity {
     @Column(name = "source_outbox_event_id")
     private UUID sourceOutboxEventId;
 
+    @Column(name = "reference_type", length = 64)
+    private String referenceType;
+
+    @Column(name = "reference_id")
+    private UUID referenceId;
+
     @Column(name = "channel", nullable = false, length = 24)
     private String channel = "WHATSAPP";
 
@@ -146,6 +152,22 @@ public class Notification extends BaseTenantEntity {
 
     public void setSourceOutboxEventId(UUID sourceOutboxEventId) {
         this.sourceOutboxEventId = sourceOutboxEventId;
+    }
+
+    public String getReferenceType() {
+        return referenceType;
+    }
+
+    public void setReferenceType(String referenceType) {
+        this.referenceType = referenceType;
+    }
+
+    public UUID getReferenceId() {
+        return referenceId;
+    }
+
+    public void setReferenceId(UUID referenceId) {
+        this.referenceId = referenceId;
     }
 
     public String getChannel() {

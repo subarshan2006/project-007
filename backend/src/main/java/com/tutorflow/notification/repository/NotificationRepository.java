@@ -45,6 +45,8 @@ public interface NotificationRepository
 
     boolean existsBySourceOutboxEventIdAndGuardianIdIsNull(UUID sourceOutboxEventId);
 
+    Optional<Notification> findFirstBySourceOutboxEventId(UUID sourceOutboxEventId);
+
     long countByTenantIdAndStatus(UUID tenantId, NotificationStatus status);
 
     long countByTenantIdAndStatusIn(UUID tenantId, Collection<NotificationStatus> statuses);

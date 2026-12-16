@@ -3,6 +3,7 @@ package com.tutorflow.notification.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.tutorflow.audit.domain.OutboxEvent;
@@ -71,7 +72,8 @@ public class NotificationWorkerService {
         Instant now = clock.instant();
         List<String> subscribedEventTypes = List.of(
                 NotificationService.EVENT_ABSENT_FINALIZED,
-                NotificationService.EVENT_ABSENT_SUPERSEDED
+                NotificationService.EVENT_ABSENT_SUPERSEDED,
+                NotificationService.EVENT_WHATSAPP_NOTIFICATION_REQUESTED
         );
         List<OutboxEvent> outboxBatch = tenantIdFilter != null
                 ? outboxEventRepository.findByTenantIdAndStatusAndEventTypeInAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(
@@ -139,5 +141,48 @@ public class NotificationWorkerService {
                 scheduledRetryCount,
                 cancelledCount
         );
+    }
+
+    /**
+     * Immediately processes a freshly committed outbox event and attempts one delivery cycle
+     * in independent {@code REQUIRES_NEW} transactions. If the provider fails transiently,
+     * the notification remains {@code QUEUED} with exponential backoff for the background worker.
+     */
+    public ImmediateDispatchResult processOutboxEventAndDeliverNow(UUID outboxEventId) {
+        notificationService.processSingleOutboxEvent(outboxEventId);
+        Optional<Notification> notifOpt = notificationRepository.findFirstBySourceOutboxEventId(outboxEventId);
+        if (notifOpt.isEmpty()) {
+            return new ImmediateDispatchResult(false, false, false, null, null, null, null);
+        }
+        Notification created = notifOpt.get();
+        if (created.getStatus() == NotificationStatus.PENDING || created.getStatus() == NotificationStatus.QUEUED) {
+            notificationService.deliverSingleNotification(created.getId());
+            created = notificationRepository.findById(created.getId()).orElse(created);
+        }
+        boolean accepted = created.getStatus() == NotificationStatus.SENT
+                || created.getStatus() == NotificationStatus.DELIVERED
+                || created.getStatus() == NotificationStatus.READ;
+        boolean queuedForRetry = created.getStatus() == NotificationStatus.QUEUED
+                || created.getStatus() == NotificationStatus.PENDING;
+        return new ImmediateDispatchResult(
+                true,
+                accepted,
+                queuedForRetry,
+                created.getId(),
+                created.getGuardianId(),
+                created.getFailureCode(),
+                created.getFailureReason()
+        );
+    }
+
+    public record ImmediateDispatchResult(
+            boolean attempted,
+            boolean sent,
+            boolean queuedForRetry,
+            UUID notificationId,
+            UUID guardianId,
+            String failureCode,
+            String failureReason
+    ) {
     }
 }

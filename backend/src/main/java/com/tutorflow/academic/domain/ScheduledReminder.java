@@ -43,6 +43,12 @@ public class ScheduledReminder extends BaseTenantEntity {
     @Column(name = "idempotency_key", nullable = false, length = 140)
     private String idempotencyKey;
 
+    @Column(name = "channel", nullable = false, length = 32)
+    private String channel = "WHATSAPP";
+
+    @Column(name = "dispatched_count", nullable = false)
+    private int dispatchedCount = 0;
+
     public ReminderKind getReminderKind() {
         return reminderKind;
     }
@@ -105,5 +111,21 @@ public class ScheduledReminder extends BaseTenantEntity {
 
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;
+    }
+
+    public String getChannel() {
+        return channel;
+    }
+
+    public void setChannel(String channel) {
+        this.channel = channel;
+    }
+
+    public int getDispatchedCount() {
+        return dispatchedCount;
+    }
+
+    public void setDispatchedCount(int dispatchedCount) {
+        this.dispatchedCount = dispatchedCount;
     }
 }

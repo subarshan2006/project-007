@@ -47,14 +47,19 @@ import com.tutorflow.common.error.GlobalExceptionHandler;
 import com.tutorflow.common.tenant.TenantContext;
 import com.tutorflow.common.tenant.TenantContextHolder;
 import com.tutorflow.notification.service.NotificationService;
+import com.tutorflow.notification.service.NotificationWorkerService;
 import com.tutorflow.student.domain.StudentStatus;
 import com.tutorflow.student.service.StudentAcademicTabPort;
 import com.tutorflow.student.service.StudentDtos;
 import com.tutorflow.student.service.StudentService;
 import com.tutorflow.tenant.service.TenantProfileDto;
 import com.tutorflow.tenant.service.TenantService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 /**
@@ -64,8 +69,12 @@ import org.springframework.util.StringUtils;
 @Service
 public class AcademicService implements StudentAcademicTabPort, TutorAcademicCleanupPort {
 
+    private static final Logger log = LoggerFactory.getLogger(AcademicService.class);
     private static final String REMARK_TEMPLATE_CODE = "ACADEMIC_REMARK_V1";
     private static final String EVENT_ACADEMIC_REMARK = "ACADEMIC_REMARK";
+    private static final String TEST_RESULT_TEMPLATE_CODE = "TEST_RESULT_V1";
+    private static final String TEST_RESULT_BODY_TEMPLATE =
+            "Hello, {{1}} scored {{2}}/{{3}} ({{4}}%, Grade {{5}}) in {{6}} - {{7}} ({{8}}).";
 
     private final SubjectRepository subjectRepository;
     private final AcademicTestRepository testRepository;
@@ -78,7 +87,9 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
     private final StudentService studentService;
     private final TenantService tenantService;
     private final NotificationService notificationService;
+    private final NotificationWorkerService workerService;
     private final AuditRecorder auditRecorder;
+    private final TransactionTemplate txTemplate;
     private final Clock clock;
 
     public AcademicService(
@@ -93,7 +104,9 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
             StudentService studentService,
             TenantService tenantService,
             NotificationService notificationService,
+            NotificationWorkerService workerService,
             AuditRecorder auditRecorder,
+            PlatformTransactionManager transactionManager,
             Clock clock
     ) {
         this.subjectRepository = subjectRepository;
@@ -107,7 +120,9 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
         this.studentService = studentService;
         this.tenantService = tenantService;
         this.notificationService = notificationService;
+        this.workerService = workerService;
         this.auditRecorder = auditRecorder;
+        this.txTemplate = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
 
@@ -204,65 +219,77 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
         return hydrateTests(tenantId, List.of(saved)).getFirst();
     }
 
-    @Transactional
     public AcademicDtos.TestDto updateTest(UUID testId, UpdateTestCommand cmd) {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
-        AcademicTest test = requireAccessibleTest(tenantId, testId);
-        if (test.getStatus() == TestStatus.CANCELLED) {
-            throw new ApiException(ErrorCode.CONFLICT, "Cancelled tests cannot be modified.");
-        }
 
-        Map<String, Object> before = snapshotTest(test);
-        BigDecimal nextMax = cmd.maxMarks() != null ? cmd.maxMarks() : test.getMaxMarks();
-        BigDecimal nextPass = cmd.passingMarks() != null ? cmd.passingMarks() : test.getPassingMarks();
-        validateMarksConfig(nextMax, nextPass);
-
-        if (StringUtils.hasText(cmd.title())) {
-            test.setTitle(cmd.title().trim());
-        }
-        if (cmd.testDate() != null) {
-            test.setTestDate(cmd.testDate());
-        }
-        if (cmd.subjectId() != null || StringUtils.hasText(cmd.subjectName())) {
-            ResolvedSubject resolved = resolveSubject(tenantId, cmd.subjectId(), cmd.subjectName());
-            test.setSubjectId(resolved.subjectId());
-            test.setSubjectName(resolved.subjectName());
-        }
-        if (cmd.gradingPolicy() != null) {
-            test.setGradingPolicy(cmd.gradingPolicy());
-        }
-        test.setMaxMarks(nextMax.setScale(2, RoundingMode.HALF_UP));
-        test.setPassingMarks(nextPass.setScale(2, RoundingMode.HALF_UP));
-        if (cmd.publish() && test.getStatus() == TestStatus.DRAFT) {
-            test.setStatus(TestStatus.PUBLISHED);
-            test.setPublishedAt(clock.instant());
-        }
-
-        AcademicTest saved = testRepository.save(test);
-
-        // Recompute derived percentages/pass status if grading configuration changed while results exist
-        List<TestResult> existingResults = resultRepository.findByTenantIdAndTestIdOrderByCreatedAtAsc(tenantId, testId);
-        if (!existingResults.isEmpty()) {
-            for (TestResult r : existingResults) {
-                if (r.getAttendanceStatus() == TestAttendanceStatus.APPEARED && r.getMarksObtained() != null) {
-                    if (r.getMarksObtained().compareTo(saved.getMaxMarks()) > 0) {
-                        throw new ApiException(
-                                ErrorCode.CONFLICT,
-                                "Cannot lower max marks below already recorded student score (" + r.getMarksObtained() + ")."
-                        );
-                    }
-                    applyComputedScores(saved, r, r.getMarksObtained());
-                }
+        UpdatedTestWork work = txTemplate.execute(status -> {
+            AcademicTest test = requireAccessibleTest(tenantId, testId);
+            if (test.getStatus() == TestStatus.CANCELLED) {
+                throw new ApiException(ErrorCode.CONFLICT, "Cancelled tests cannot be modified.");
             }
-            resultRepository.saveAll(existingResults);
-        }
 
-        auditRecorder.record(
-                tenantId, ctx.userId(), "TEST_UPDATED", "TEST",
-                saved.getId().toString(), before, snapshotTest(saved)
-        );
-        return hydrateTests(tenantId, List.of(saved)).getFirst();
+            Map<String, Object> before = snapshotTest(test);
+            boolean wasDraft = test.getStatus() == TestStatus.DRAFT;
+            BigDecimal nextMax = cmd.maxMarks() != null ? cmd.maxMarks() : test.getMaxMarks();
+            BigDecimal nextPass = cmd.passingMarks() != null ? cmd.passingMarks() : test.getPassingMarks();
+            validateMarksConfig(nextMax, nextPass);
+
+            if (StringUtils.hasText(cmd.title())) {
+                test.setTitle(cmd.title().trim());
+            }
+            if (cmd.testDate() != null) {
+                test.setTestDate(cmd.testDate());
+            }
+            if (cmd.subjectId() != null || StringUtils.hasText(cmd.subjectName())) {
+                ResolvedSubject resolved = resolveSubject(tenantId, cmd.subjectId(), cmd.subjectName());
+                test.setSubjectId(resolved.subjectId());
+                test.setSubjectName(resolved.subjectName());
+            }
+            if (cmd.gradingPolicy() != null) {
+                test.setGradingPolicy(cmd.gradingPolicy());
+            }
+            test.setMaxMarks(nextMax.setScale(2, RoundingMode.HALF_UP));
+            test.setPassingMarks(nextPass.setScale(2, RoundingMode.HALF_UP));
+            if (cmd.publish() && wasDraft) {
+                test.setStatus(TestStatus.PUBLISHED);
+                test.setPublishedAt(clock.instant());
+            }
+
+            AcademicTest saved = testRepository.save(test);
+
+            List<TestResult> existingResults = resultRepository.findByTenantIdAndTestIdOrderByCreatedAtAsc(tenantId, testId);
+            if (!existingResults.isEmpty()) {
+                for (TestResult r : existingResults) {
+                    if (r.getAttendanceStatus() == TestAttendanceStatus.APPEARED && r.getMarksObtained() != null) {
+                        if (r.getMarksObtained().compareTo(saved.getMaxMarks()) > 0) {
+                            throw new ApiException(
+                                    ErrorCode.CONFLICT,
+                                    "Cannot lower max marks below already recorded student score (" + r.getMarksObtained() + ")."
+                            );
+                        }
+                        applyComputedScores(saved, r, r.getMarksObtained());
+                    }
+                }
+                resultRepository.saveAll(existingResults);
+            }
+
+            List<UUID> outboxIds = List.of();
+            if (wasDraft && saved.getStatus() == TestStatus.PUBLISHED && !existingResults.isEmpty()) {
+                outboxIds = enqueueTestResultNotifications(tenantId, saved, existingResults);
+            }
+
+            auditRecorder.record(
+                    tenantId, ctx.userId(), "TEST_UPDATED", "TEST",
+                    saved.getId().toString(), before, snapshotTest(saved)
+            );
+            return new UpdatedTestWork(hydrateTests(tenantId, List.of(saved)).getFirst(), outboxIds);
+        });
+
+        if (work != null && !work.outboxIds().isEmpty()) {
+            dispatchTestResultOutboxSafely(work.outboxIds());
+        }
+        return work != null ? work.test() : null;
     }
 
     @Transactional
@@ -352,93 +379,253 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
                 .toList();
     }
 
-    @Transactional
     public List<AcademicDtos.TestResultDto> recordOrReviseResults(
             UUID testId,
             boolean publishTest,
             List<ResultEntryCommand> entries
     ) {
+        return recordOrReviseResults(testId, publishTest, null, entries);
+    }
+
+    public List<AcademicDtos.TestResultDto> recordOrReviseResults(
+            UUID testId,
+            boolean publishTest,
+            Boolean notifyParents,
+            List<ResultEntryCommand> entries
+    ) {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
-        AcademicTest test = requireAccessibleTest(tenantId, testId);
-        if (test.getStatus() == TestStatus.CANCELLED) {
-            throw new ApiException(ErrorCode.CONFLICT, "Cannot record or edit results on a cancelled test.");
-        }
-        if (entries == null || entries.isEmpty()) {
-            throw validationError("entries", "At least one student result entry is required.");
-        }
 
-        boolean wasPublishedBefore = test.getStatus() == TestStatus.PUBLISHED;
-        Set<UUID> targetStudentIds = entries.stream().map(ResultEntryCommand::studentId).collect(Collectors.toSet());
-        Map<UUID, StudentDtos.StudentBrief> studentMap = studentService.findStudentBriefsForTenant(tenantId, targetStudentIds);
-
-        List<TestResult> savedResults = new ArrayList<>();
-        for (ResultEntryCommand entry : entries) {
-            if (!studentMap.containsKey(entry.studentId())) {
-                throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Student not found in your centre.");
+        RecordedResultsWork work = txTemplate.execute(status -> {
+            AcademicTest test = requireAccessibleTest(tenantId, testId);
+            if (test.getStatus() == TestStatus.CANCELLED) {
+                throw new ApiException(ErrorCode.CONFLICT, "Cannot record or edit results on a cancelled test.");
             }
-            validateResultEntry(test, entry);
+            if (entries == null || entries.isEmpty()) {
+                throw validationError("entries", "At least one student result entry is required.");
+            }
 
-            TestResult existing = resultRepository
-                    .findByTenantIdAndTestIdAndStudentId(tenantId, testId, entry.studentId())
-                    .orElse(null);
+            boolean wasPublishedBefore = test.getStatus() == TestStatus.PUBLISHED;
+            Set<UUID> targetStudentIds = entries.stream().map(ResultEntryCommand::studentId).collect(Collectors.toSet());
+            Map<UUID, StudentDtos.StudentBrief> studentMap = studentService.findStudentBriefsForTenant(tenantId, targetStudentIds);
 
-            if (existing == null) {
-                TestResult created = new TestResult();
-                created.setTenantId(tenantId);
-                created.setTestId(testId);
-                created.setStudentId(entry.studentId());
-                applyEntryValues(test, created, entry, ctx.userId());
-                savedResults.add(resultRepository.save(created));
+            List<TestResult> savedResults = new ArrayList<>();
+            List<TestResult> changedOrNewResults = new ArrayList<>();
+            for (ResultEntryCommand entry : entries) {
+                if (!studentMap.containsKey(entry.studentId())) {
+                    throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Student not found in your centre.");
+                }
+                validateResultEntry(test, entry);
+
+                TestResult existing = resultRepository
+                        .findByTenantIdAndTestIdAndStudentId(tenantId, testId, entry.studentId())
+                        .orElse(null);
+
+                if (existing == null) {
+                    TestResult created = new TestResult();
+                    created.setTenantId(tenantId);
+                    created.setTestId(testId);
+                    created.setStudentId(entry.studentId());
+                    applyEntryValues(test, created, entry, ctx.userId());
+                    TestResult saved = resultRepository.save(created);
+                    savedResults.add(saved);
+                    changedOrNewResults.add(saved);
+                    continue;
+                }
+
+                boolean marksChanged = !Objects.equals(
+                        normalizeScale(existing.getMarksObtained()),
+                        normalizeScale(entry.attendanceStatus() == TestAttendanceStatus.APPEARED ? entry.marksObtained() : null)
+                );
+                boolean statusChanged = existing.getAttendanceStatus() != entry.attendanceStatus();
+
+                if (wasPublishedBefore && (marksChanged || statusChanged)) {
+                    if (!StringUtils.hasText(entry.revisionReason())) {
+                        throw validationError(
+                                "revisionReason",
+                                "Editing published test marks requires an explicit revision reason."
+                        );
+                    }
+                    TestResultRevision revision = new TestResultRevision();
+                    revision.setTenantId(tenantId);
+                    revision.setTestResultId(existing.getId());
+                    revision.setTestId(testId);
+                    revision.setStudentId(entry.studentId());
+                    revision.setPreviousMarks(existing.getMarksObtained());
+                    revision.setPreviousAttendanceStatus(existing.getAttendanceStatus());
+                    applyEntryValues(test, existing, entry, ctx.userId());
+                    existing.setRevisionCount(existing.getRevisionCount() + 1);
+                    revision.setNewMarks(existing.getMarksObtained());
+                    revision.setNewAttendanceStatus(existing.getAttendanceStatus());
+                    revision.setRevisionReason(entry.revisionReason().trim());
+                    revision.setEditedByUserId(ctx.userId());
+                    TestResult saved = resultRepository.save(existing);
+                    savedResults.add(saved);
+                    changedOrNewResults.add(saved);
+                    revisionRepository.save(revision);
+                } else {
+                    applyEntryValues(test, existing, entry, ctx.userId());
+                    savedResults.add(resultRepository.save(existing));
+                }
+            }
+
+            if (publishTest && test.getStatus() == TestStatus.DRAFT) {
+                test.setStatus(TestStatus.PUBLISHED);
+                test.setPublishedAt(clock.instant());
+                test = testRepository.save(test);
+            }
+
+            List<UUID> outboxIds = List.of();
+            boolean shouldNotify = !Boolean.FALSE.equals(notifyParents);
+            if (shouldNotify && test.getStatus() == TestStatus.PUBLISHED) {
+                if (!wasPublishedBefore) {
+                    // Transitioned DRAFT -> PUBLISHED: notify all recorded results on this test
+                    List<TestResult> allTestResults =
+                            resultRepository.findByTenantIdAndTestIdOrderByCreatedAtAsc(tenantId, testId);
+                    outboxIds = enqueueTestResultNotifications(tenantId, test, allTestResults);
+                } else if (!changedOrNewResults.isEmpty()) {
+                    // Already PUBLISHED: notify only newly added or revised results
+                    outboxIds = enqueueTestResultNotifications(tenantId, test, changedOrNewResults);
+                }
+            }
+
+            auditRecorder.record(
+                    tenantId, ctx.userId(), "TEST_RESULTS_RECORDED", "TEST",
+                    testId.toString(), null,
+                    Map.of(
+                            "entriesProcessed", savedResults.size(),
+                            "published", test.getStatus().name(),
+                            "notificationsQueued", outboxIds.size()
+                    )
+            );
+
+            return new RecordedResultsWork(listTestResults(testId), outboxIds);
+        });
+
+        if (work != null && !work.outboxIds().isEmpty()) {
+            dispatchTestResultOutboxSafely(work.outboxIds());
+        }
+        return work != null ? work.results() : List.of();
+    }
+
+    public AcademicDtos.TestResultNotificationSummary notifyPublishedTestResults(UUID testId) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+
+        List<UUID> outboxIds = txTemplate.execute(status -> {
+            AcademicTest test = requireAccessibleTest(tenantId, testId);
+            if (test.getStatus() != TestStatus.PUBLISHED) {
+                throw new ApiException(
+                        ErrorCode.CONFLICT,
+                        "Only PUBLISHED tests can send result notifications to parents."
+                );
+            }
+            List<TestResult> allResults =
+                    resultRepository.findByTenantIdAndTestIdOrderByCreatedAtAsc(tenantId, testId);
+            List<UUID> queued = enqueueTestResultNotifications(tenantId, test, allResults);
+            auditRecorder.record(
+                    tenantId, ctx.userId(), "TEST_RESULTS_NOTIFIED", "TEST",
+                    testId.toString(), null, Map.of("notificationsQueued", queued.size())
+            );
+            return queued;
+        });
+
+        int sent = 0;
+        int queued = 0;
+        int skippedOrFailed = 0;
+        if (outboxIds != null) {
+            for (UUID outboxId : outboxIds) {
+                try {
+                    NotificationWorkerService.ImmediateDispatchResult res =
+                            workerService.processOutboxEventAndDeliverNow(outboxId);
+                    if (res.sent()) {
+                        sent++;
+                    } else if (res.queuedForRetry()) {
+                        queued++;
+                    } else {
+                        skippedOrFailed++;
+                    }
+                } catch (Exception ex) {
+                    log.warn("Immediate test result dispatch failed for outboxId={}", outboxId, ex);
+                    queued++;
+                }
+            }
+        }
+        return new AcademicDtos.TestResultNotificationSummary(
+                testId,
+                outboxIds != null ? outboxIds.size() : 0,
+                sent,
+                queued,
+                skippedOrFailed
+        );
+    }
+
+    private List<UUID> enqueueTestResultNotifications(
+            UUID tenantId,
+            AcademicTest test,
+            List<TestResult> results
+    ) {
+        if (results == null || results.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> studentIds = results.stream().map(TestResult::getStudentId).collect(Collectors.toSet());
+        Map<UUID, StudentDtos.StudentBrief> briefs = studentService.findStudentBriefsForTenant(tenantId, studentIds);
+        TenantProfileDto centre = tenantService.getCurrentCentre();
+
+        List<UUID> outboxIds = new ArrayList<>();
+        String maxMarksStr = test.getMaxMarks().setScale(2, RoundingMode.HALF_UP).toPlainString();
+        for (TestResult r : results) {
+            if (r.getAttendanceStatus() == TestAttendanceStatus.EXEMPT) {
                 continue;
             }
+            StudentDtos.StudentBrief sb = briefs.get(r.getStudentId());
+            if (sb == null || sb.status() != StudentStatus.ACTIVE) {
+                continue;
+            }
+            String marksStr = r.getAttendanceStatus() == TestAttendanceStatus.APPEARED && r.getMarksObtained() != null
+                    ? r.getMarksObtained().setScale(2, RoundingMode.HALF_UP).toPlainString()
+                    : "Absent";
+            String pctStr = r.getPercentage() != null
+                    ? r.getPercentage().setScale(2, RoundingMode.HALF_UP).toPlainString()
+                    : "0.00";
+            String gradeStr = StringUtils.hasText(r.getGradeLabel())
+                    ? r.getGradeLabel()
+                    : (r.getAttendanceStatus() == TestAttendanceStatus.ABSENT ? "ABSENT" : "N/A");
 
-            boolean marksChanged = !Objects.equals(
-                    normalizeScale(existing.getMarksObtained()),
-                    normalizeScale(entry.attendanceStatus() == TestAttendanceStatus.APPEARED ? entry.marksObtained() : null)
-            );
-            boolean statusChanged = existing.getAttendanceStatus() != entry.attendanceStatus();
+            UUID outboxId = notificationService.enqueueStudentWhatsApp(new NotificationService.EnqueueWhatsAppCommand(
+                    tenantId,
+                    sb.id(),
+                    NotificationService.EVENT_TEST_RESULT_PUBLISHED,
+                    NotificationService.EVENT_TEST_RESULT_PUBLISHED,
+                    TEST_RESULT_TEMPLATE_CODE,
+                    "Exam & Test Result Update",
+                    TEST_RESULT_BODY_TEMPLATE,
+                    List.of(
+                            sb.fullName(),
+                            marksStr,
+                            maxMarksStr,
+                            pctStr,
+                            gradeStr,
+                            test.getSubjectName(),
+                            test.getTitle(),
+                            centre.name()
+                    ),
+                    "TEST_RESULT",
+                    r.getId()
+            ));
+            outboxIds.add(outboxId);
+        }
+        return outboxIds;
+    }
 
-            if (wasPublishedBefore && (marksChanged || statusChanged)) {
-                if (!StringUtils.hasText(entry.revisionReason())) {
-                    throw validationError(
-                            "revisionReason",
-                            "Editing published test marks requires an explicit revision reason."
-                    );
-                }
-                TestResultRevision revision = new TestResultRevision();
-                revision.setTenantId(tenantId);
-                revision.setTestResultId(existing.getId());
-                revision.setTestId(testId);
-                revision.setStudentId(entry.studentId());
-                revision.setPreviousMarks(existing.getMarksObtained());
-                revision.setPreviousAttendanceStatus(existing.getAttendanceStatus());
-                applyEntryValues(test, existing, entry, ctx.userId());
-                existing.setRevisionCount(existing.getRevisionCount() + 1);
-                revision.setNewMarks(existing.getMarksObtained());
-                revision.setNewAttendanceStatus(existing.getAttendanceStatus());
-                revision.setRevisionReason(entry.revisionReason().trim());
-                revision.setEditedByUserId(ctx.userId());
-                savedResults.add(resultRepository.save(existing));
-                revisionRepository.save(revision);
-            } else {
-                applyEntryValues(test, existing, entry, ctx.userId());
-                savedResults.add(resultRepository.save(existing));
+    private void dispatchTestResultOutboxSafely(List<UUID> outboxIds) {
+        for (UUID outboxId : outboxIds) {
+            try {
+                workerService.processOutboxEventAndDeliverNow(outboxId);
+            } catch (Exception ex) {
+                log.warn("Immediate test result dispatch failed for outboxId={}; background worker will retry.", outboxId, ex);
             }
         }
-
-        if (publishTest && test.getStatus() == TestStatus.DRAFT) {
-            test.setStatus(TestStatus.PUBLISHED);
-            test.setPublishedAt(clock.instant());
-            testRepository.save(test);
-        }
-
-        auditRecorder.record(
-                tenantId, ctx.userId(), "TEST_RESULTS_RECORDED", "TEST",
-                testId.toString(), null, Map.of("entriesProcessed", savedResults.size(), "published", test.getStatus().name())
-        );
-
-        return listTestResults(testId);
     }
 
     // --- Academic Progress & Cohort Analytics ---
@@ -812,39 +999,48 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
         return AcademicDtos.TutorRemarkDto.from(saved, sb.fullName());
     }
 
-    @Transactional
     public AcademicDtos.TutorRemarkDto sendRemarkToParent(UUID remarkId) {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
-        TutorRemark remark = remarkRepository.findByIdAndTenantId(remarkId, tenantId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tutor remark not found."));
 
-        if (remark.getApprovalStatus() != RemarkApprovalStatus.APPROVED) {
-            throw new ApiException(
-                    ErrorCode.CONFLICT,
-                    remark.isAiGenerated()
-                            ? "Unapproved AI draft cannot be delivered to parents. Human review & approval is required first."
-                            : "Remark must be approved before external delivery to parents."
-            );
-        }
+        QueuedRemarkDispatch queued = txTemplate.execute(status -> {
+            TutorRemark remark = remarkRepository.findByIdAndTenantId(remarkId, tenantId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tutor remark not found."));
 
-        StudentDtos.StudentBrief student = studentService.requireStudentBrief(remark.getStudentId());
-        if (student.status() != StudentStatus.ACTIVE) {
-            throw new ApiException(ErrorCode.CONFLICT, "Cannot send academic updates for inactive or archived students.");
-        }
+            if (remark.getApprovalStatus() != RemarkApprovalStatus.APPROVED) {
+                throw new ApiException(
+                        ErrorCode.CONFLICT,
+                        remark.isAiGenerated()
+                                ? "Unapproved AI draft cannot be delivered to parents. Human review & approval is required first."
+                                : "Remark must be approved before external delivery to parents."
+                );
+            }
 
-        TenantProfileDto centre = tenantService.getCurrentCentre();
-        NotificationService.FeeReminderDispatchOutcome outcome = notificationService.sendDirectStudentWhatsApp(
-                tenantId,
-                student.id(),
-                EVENT_ACADEMIC_REMARK,
-                REMARK_TEMPLATE_CODE,
-                "Academic Remark Dispatch",
-                "Hello, Academic update for {{1}} ({{2}}): {{3}}",
-                List.of(student.fullName(), centre.name(), remark.getRemarkText())
-        );
+            StudentDtos.StudentBrief student = studentService.requireStudentBrief(remark.getStudentId());
+            if (student.status() != StudentStatus.ACTIVE) {
+                throw new ApiException(ErrorCode.CONFLICT, "Cannot send academic updates for inactive or archived students.");
+            }
 
-        if (!outcome.sent()) {
+            TenantProfileDto centre = tenantService.getCurrentCentre();
+            UUID outboxId = notificationService.enqueueStudentWhatsApp(new NotificationService.EnqueueWhatsAppCommand(
+                    tenantId,
+                    student.id(),
+                    EVENT_ACADEMIC_REMARK,
+                    EVENT_ACADEMIC_REMARK,
+                    REMARK_TEMPLATE_CODE,
+                    "Academic Remark Dispatch",
+                    "Hello, Academic update for {{1}} ({{2}}): {{3}}",
+                    List.of(student.fullName(), centre.name(), remark.getRemarkText()),
+                    "TUTOR_REMARK",
+                    remark.getId()
+            ));
+            return new QueuedRemarkDispatch(remark.getId(), student.id(), student.fullName(), outboxId);
+        });
+
+        NotificationWorkerService.ImmediateDispatchResult outcome =
+                workerService.processOutboxEventAndDeliverNow(queued.outboxId());
+
+        if (!outcome.sent() && !outcome.queuedForRetry()) {
             throw new ApiException(
                     ErrorCode.CONFLICT,
                     outcome.failureReason() != null
@@ -853,14 +1049,25 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
             );
         }
 
-        remark.setDeliveredAt(clock.instant());
-        TutorRemark saved = remarkRepository.save(remark);
-        auditRecorder.record(
-                tenantId, ctx.userId(), "REMARK_SENT_TO_PARENT", "TUTOR_REMARK",
-                saved.getId().toString(), null,
-                Map.of("studentId", student.id().toString(), "notificationId", String.valueOf(outcome.notificationId()))
-        );
-        return AcademicDtos.TutorRemarkDto.from(saved, student.fullName());
+        return txTemplate.execute(status -> {
+            TutorRemark remark = remarkRepository.findByIdAndTenantId(queued.remarkId(), tenantId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tutor remark not found."));
+            if (outcome.sent()) {
+                remark.setDeliveredAt(clock.instant());
+                remark = remarkRepository.save(remark);
+            }
+            auditRecorder.record(
+                    tenantId, ctx.userId(),
+                    outcome.sent() ? "REMARK_SENT_TO_PARENT" : "REMARK_QUEUED_FOR_PARENT",
+                    "TUTOR_REMARK",
+                    remark.getId().toString(), null,
+                    Map.of("studentId", queued.studentId().toString(), "notificationId", String.valueOf(outcome.notificationId()))
+            );
+            return AcademicDtos.TutorRemarkDto.from(remark, queued.studentName());
+        });
+    }
+
+    private record QueuedRemarkDispatch(UUID remarkId, UUID studentId, String studentName, UUID outboxId) {
     }
 
     // --- Cross-Module Hooks (Student Profile & Dashboards) ---
@@ -1122,6 +1329,12 @@ public class AcademicService implements StudentAcademicTabPort, TutorAcademicCle
                 null,
                 List.of(new GlobalExceptionHandler.FieldViolation(field, message))
         );
+    }
+
+    private record UpdatedTestWork(AcademicDtos.TestDto test, List<UUID> outboxIds) {
+    }
+
+    private record RecordedResultsWork(List<AcademicDtos.TestResultDto> results, List<UUID> outboxIds) {
     }
 
     private record ResolvedSubject(UUID subjectId, String subjectName) {

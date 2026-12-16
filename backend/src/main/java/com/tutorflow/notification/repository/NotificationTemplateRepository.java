@@ -26,4 +26,10 @@ public interface NotificationTemplateRepository extends JpaRepository<Notificati
     );
 
     boolean existsByTenantIdAndCodeIgnoreCaseAndLanguageCode(UUID tenantId, String code, String languageCode);
+
+    Optional<NotificationTemplate> findByTenantIdAndCodeIgnoreCaseAndLanguageCode(
+            UUID tenantId,
+            String code,
+            String languageCode
+    );
 }

@@ -226,6 +226,14 @@ export function loginWithPassword(
   });
 }
 
+export function loginWithDemo(role: 'ADMIN' | 'TUTOR' = 'ADMIN'): Promise<AuthSession> {
+  return apiFetch<AuthSession>('/api/v1/dev/demo-login', {
+    method: 'POST',
+    skipAuth: true,
+    body: JSON.stringify({ role }),
+  });
+}
+
 export function refreshAuthSession(refreshToken: string): Promise<AuthSession> {
   return apiFetch<AuthSession>('/api/v1/auth/refresh', {
     method: 'POST',

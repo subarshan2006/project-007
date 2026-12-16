@@ -98,10 +98,11 @@ public class NotificationController {
     public ResponseEntity<NotificationDtos.DeliveryDashboardResponse> getDeliveryDashboard(
             @RequestParam(required = false) NotificationStatus status,
             @RequestParam(required = false) UUID studentId,
+            @RequestParam(required = false) String eventType,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(notificationService.getDeliveryDashboard(status, studentId, page, size));
+        return ResponseEntity.ok(notificationService.getDeliveryDashboard(status, studentId, eventType, page, size));
     }
 
     @PostMapping("/dispatch-now")

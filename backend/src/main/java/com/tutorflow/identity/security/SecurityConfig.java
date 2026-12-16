@@ -92,7 +92,7 @@ public class SecurityConfig {
                         auth.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll();
                     }
                     if (devProfileActive) {
-                        auth.requestMatchers("/api/v1/dev/auth-inbox").permitAll();
+                        auth.requestMatchers("/api/v1/dev/auth-inbox", "/api/v1/dev/demo-login").permitAll();
                     }
                     auth.anyRequest().authenticated();
                 })

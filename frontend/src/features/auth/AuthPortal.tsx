@@ -13,6 +13,7 @@ import { ApiError, fetchSystemHealth, type SystemHealth } from '../../shared/api
 import {
   activateAccount,
   confirmPasswordReset,
+  loginWithDemo,
   loginWithPassword,
   registerCentre,
   requestPasswordReset,
@@ -132,6 +133,22 @@ export function AuthPortal() {
       setSubmitting(false);
     }
   };
+
+  const handleDemoLogin = async (role: 'ADMIN' | 'TUTOR') => {
+    clearErrors();
+    setSubmitting(true);
+    try {
+      const session = await loginWithDemo(role);
+      setAuthenticatedSession(session);
+    } catch (err) {
+      handleApiFailure(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const showDemoLogin =
+    health?.profile !== 'prod' && (import.meta.env.DEV || health?.profile === 'dev');
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -407,6 +424,37 @@ export function AuthPortal() {
               >
                 {submitting ? 'Signing in…' : 'Sign In'}
               </button>
+
+              {showDemoLogin && (
+                <div className="rounded-xl border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--tf-navy-900)]">
+                      Quick Demo Login (Local Dev)
+                    </span>
+                    <span className="text-[11px] text-[var(--tf-text-secondary)]">
+                      Apex Demo Academy
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleDemoLogin('ADMIN')}
+                      className="rounded-lg border border-[var(--tf-blue-600)] bg-white px-3 py-2 text-xs font-semibold text-[var(--tf-blue-700)] transition-colors hover:bg-[var(--tf-blue-50)] disabled:opacity-60"
+                    >
+                      Demo Login (Admin)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleDemoLogin('TUTOR')}
+                      className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-xs font-semibold text-[var(--tf-text-primary)] transition-colors hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      Demo Login (Tutor)
+                    </button>
+                  </div>
+                </div>
+              )}
             </form>
           )}
 

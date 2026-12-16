@@ -93,6 +93,7 @@ export function FeesWorkspaceView() {
   const [payMethod, setPayMethod] = useState<PaymentMethod>('UPI');
   const [payRef, setPayRef] = useState('');
   const [payPendingVerify, setPayPendingVerify] = useState(false);
+  const [paySendWhatsAppReceipt, setPaySendWhatsAppReceipt] = useState(true);
 
   // Adjustment Modal
   const [adjustTargetInvoice, setAdjustTargetInvoice] = useState<InvoiceDto | null>(null);
@@ -212,17 +213,21 @@ export function FeesWorkspaceView() {
           referenceNumber: payRef || undefined,
           pendingVerification: payPendingVerify,
           allocations: [{ invoiceId: paymentTargetInvoice.id, amount: amt }],
+          sendWhatsAppReceipt: !payPendingVerify && paySendWhatsAppReceipt,
         },
         `ui-pay-${paymentTargetInvoice.id}-${amt}-${payRef || 'cash'}`
       );
       setFeedback({
         tone: 'present',
-        text: `Receipt ${created.receiptNumber} recorded (${created.verificationStatus}).`,
+        text: `Receipt ${created.receiptNumber} recorded (${created.verificationStatus})${
+          !payPendingVerify && paySendWhatsAppReceipt ? ' — WhatsApp receipt queued.' : '.'
+        }`,
       });
       setPaymentTargetInvoice(null);
       setPayAmount('');
       setPayRef('');
       setPayPendingVerify(false);
+      setPaySendWhatsAppReceipt(true);
       await loadWorkspace();
     } catch (err) {
       setFeedback({
@@ -1021,6 +1026,15 @@ export function FeesWorkspaceView() {
                 onChange={(e) => setPayPendingVerify(e.target.checked)}
               />
               Mark as Pending Verification (cheque/bank settlement pending)
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium text-[var(--tf-text-primary)]">
+              <input
+                type="checkbox"
+                disabled={payPendingVerify}
+                checked={!payPendingVerify && paySendWhatsAppReceipt}
+                onChange={(e) => setPaySendWhatsAppReceipt(e.target.checked)}
+              />
+              Send WhatsApp payment confirmation receipt to guardian
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button

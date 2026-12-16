@@ -9,6 +9,8 @@ import com.tutorflow.academic.domain.TestResult;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface TestResultRepository extends JpaRepository<TestResult, UUID> {
+    Optional<TestResult> findByIdAndTenantId(UUID id, UUID tenantId);
+
     Optional<TestResult> findByTenantIdAndTestIdAndStudentId(UUID tenantId, UUID testId, UUID studentId);
 
     List<TestResult> findByTenantIdAndTestIdOrderByCreatedAtAsc(UUID tenantId, UUID testId);

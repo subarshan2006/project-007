@@ -12,12 +12,16 @@ import com.tutorflow.audit.service.AuditRecorder;
 import com.tutorflow.identity.domain.AuthTokenType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * Publishes durable outbox delivery events for account activation and password reset emails.
- * Also retains an in-memory buffer strictly for non-production automated tests and dev inbox preview;
- * raw tokens are never persisted in {@code outbox_events} or {@code audit_logs}.
+ * Publishes durable outbox delivery events for account activation and password reset emails,
+ * dispatches them via {@link AuthEmailSender} after transaction commit without persisting raw tokens
+ * in {@code outbox_events} or {@code audit_logs}, and maintains a dev/test in-memory preview buffer.
  */
 @Service
 public class AuthTokenDeliveryService {
@@ -25,10 +29,35 @@ public class AuthTokenDeliveryService {
     private static final Logger log = LoggerFactory.getLogger(AuthTokenDeliveryService.class);
 
     private final AuditRecorder auditRecorder;
+    private final AuthEmailSender authEmailSender;
+    private final AuthOutboxStatusUpdater outboxStatusUpdater;
     private final ConcurrentHashMap<String, CapturedToken> latestByEmailAndType = new ConcurrentHashMap<>();
 
     public AuthTokenDeliveryService(AuditRecorder auditRecorder) {
+        this(auditRecorder, (AuthEmailSender) null, (AuthOutboxStatusUpdater) null);
+    }
+
+    @Autowired
+    public AuthTokenDeliveryService(
+            AuditRecorder auditRecorder,
+            ObjectProvider<AuthEmailSender> authEmailSenderProvider,
+            ObjectProvider<AuthOutboxStatusUpdater> outboxStatusUpdaterProvider
+    ) {
+        this(
+                auditRecorder,
+                authEmailSenderProvider != null ? authEmailSenderProvider.getIfAvailable() : null,
+                outboxStatusUpdaterProvider != null ? outboxStatusUpdaterProvider.getIfAvailable() : null
+        );
+    }
+
+    AuthTokenDeliveryService(
+            AuditRecorder auditRecorder,
+            AuthEmailSender authEmailSender,
+            AuthOutboxStatusUpdater outboxStatusUpdater
+    ) {
         this.auditRecorder = auditRecorder;
+        this.authEmailSender = authEmailSender;
+        this.outboxStatusUpdater = outboxStatusUpdater;
     }
 
     public void dispatchToken(
@@ -44,7 +73,7 @@ public class AuthTokenDeliveryService {
                 ? "AUTH_ACTIVATION_EMAIL_REQUESTED"
                 : "AUTH_PASSWORD_RESET_EMAIL_REQUESTED";
 
-        auditRecorder.enqueueOutbox(
+        UUID outboxId = auditRecorder.enqueueOutboxEvent(
                 tenantId,
                 "USER",
                 userId.toString(),
@@ -60,6 +89,37 @@ public class AuthTokenDeliveryService {
         String key = buildKey(email, tokenType);
         latestByEmailAndType.put(key, new CapturedToken(email, tokenType, rawToken, expiresAt));
         log.debug("Queued {} notification for email={} tenantCode={}", tokenType, email, tenantCode);
+
+        AuthEmailSender.AuthEmailMessage emailMessage = new AuthEmailSender.AuthEmailMessage(
+                email, tenantCode, tokenType, rawToken, expiresAt
+        );
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deliverPostCommit(outboxId, emailMessage);
+                }
+            });
+        } else {
+            deliverPostCommit(outboxId, emailMessage);
+        }
+    }
+
+    private void deliverPostCommit(UUID outboxId, AuthEmailSender.AuthEmailMessage message) {
+        try {
+            if (authEmailSender != null) {
+                authEmailSender.sendAuthEmail(message);
+            }
+            if (outboxStatusUpdater != null) {
+                outboxStatusUpdater.markDispatched(outboxId);
+            }
+        } catch (Exception ex) {
+            log.error("Auth email dispatch failed for outboxId={} email={} type={}: {}",
+                    outboxId, message.toEmail(), message.tokenType(), ex.getMessage());
+            if (outboxStatusUpdater != null) {
+                outboxStatusUpdater.markFailed(outboxId);
+            }
+        }
     }
 
     public Optional<CapturedToken> findLatestCaptured(String email, AuthTokenType tokenType) {

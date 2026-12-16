@@ -37,18 +37,24 @@ import com.tutorflow.fee.repository.FeeInvoiceRepository;
 import com.tutorflow.fee.repository.PaymentAdjustmentRepository;
 import com.tutorflow.fee.repository.PaymentAllocationRepository;
 import com.tutorflow.fee.repository.PaymentRepository;
+import com.tutorflow.notification.service.NotificationService;
+import com.tutorflow.notification.service.NotificationWorkerService;
 import com.tutorflow.student.service.StudentDtos;
 import com.tutorflow.student.service.StudentService;
 import com.tutorflow.tenant.service.TenantProfileDto;
 import com.tutorflow.tenant.service.TenantService;
 import jakarta.persistence.criteria.Predicate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 /**
@@ -58,7 +64,9 @@ import org.springframework.util.StringUtils;
 @Service
 public class PaymentLedgerService {
 
+    private static final Logger log = LoggerFactory.getLogger(PaymentLedgerService.class);
     private static final String OP_RECORD_PAYMENT = "RECORD_FEE_PAYMENT";
+    private static final String PAYMENT_RECEIPT_TEMPLATE_CODE = "PAYMENT_RECEIPT_V1";
 
     private final PaymentRepository paymentRepository;
     private final PaymentAllocationRepository allocationRepository;
@@ -67,7 +75,10 @@ public class PaymentLedgerService {
     private final StudentService studentService;
     private final TenantService tenantService;
     private final IdempotencyService idempotencyService;
+    private final NotificationService notificationService;
+    private final NotificationWorkerService workerService;
     private final AuditRecorder auditRecorder;
+    private final TransactionTemplate txTemplate;
     private final Clock clock;
 
     public PaymentLedgerService(
@@ -78,7 +89,10 @@ public class PaymentLedgerService {
             StudentService studentService,
             TenantService tenantService,
             IdempotencyService idempotencyService,
+            NotificationService notificationService,
+            NotificationWorkerService workerService,
             AuditRecorder auditRecorder,
+            PlatformTransactionManager transactionManager,
             Clock clock
     ) {
         this.paymentRepository = paymentRepository;
@@ -88,11 +102,13 @@ public class PaymentLedgerService {
         this.studentService = studentService;
         this.tenantService = tenantService;
         this.idempotencyService = idempotencyService;
+        this.notificationService = notificationService;
+        this.workerService = workerService;
         this.auditRecorder = auditRecorder;
+        this.txTemplate = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
 
-    @Transactional
     public FeeDtos.PaymentDto recordPayment(RecordPaymentCommand cmd, String idempotencyKey) {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
@@ -108,169 +124,245 @@ public class PaymentLedgerService {
                 cmd.referenceNumber(),
                 cmd.allocations()
         );
-        Optional<FeeDtos.PaymentDto> replay = idempotencyService.findReplayResponse(
-                tenantId, OP_RECORD_PAYMENT, idempotencyKey, fingerprint, FeeDtos.PaymentDto.class
-        );
-        if (replay.isPresent()) {
-            return replay.get();
-        }
 
-        TenantProfileDto centre = tenantService.getCurrentCentre();
-        LocalDate today = todayInZone(centre.timezone());
-        LocalDate paymentDate = cmd.paymentDate() != null ? cmd.paymentDate() : today;
-        StudentDtos.StudentBrief student = studentService.findStudentBriefsForTenant(tenantId, List.of(cmd.studentId()))
-                .get(cmd.studentId());
-        if (student == null) {
-            throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Student not found.");
-        }
-
-        List<PlannedAllocation> plan = buildAllocationPlan(tenantId, cmd.studentId(), paymentAmount, cmd.allocations());
-        boolean pending = Boolean.TRUE.equals(cmd.pendingVerification());
-        Instant now = clock.instant();
-
-        long receiptSeq = paymentRepository.countByTenantId(tenantId) + 1;
-        String receiptNumber = "RCPT-" + YearMonth.from(paymentDate).toString().replace("-", "")
-                + "-" + String.format("%04d", receiptSeq);
-
-        Payment payment = new Payment();
-        payment.setTenantId(tenantId);
-        payment.setStudentId(student.id());
-        payment.setReceiptNumber(receiptNumber);
-        payment.setPaymentMethod(cmd.paymentMethod());
-        payment.setReferenceNumber(StringUtils.hasText(cmd.referenceNumber()) ? cmd.referenceNumber().trim() : null);
-        payment.setAmount(paymentAmount);
-        payment.setCurrencyCode(centre.currencyCode());
-        payment.setPaymentDate(paymentDate);
-        payment.setReceivedByUserId(ctx.userId());
-        payment.setReceivedByName(StringUtils.hasText(cmd.receivedByName())
-                ? cmd.receivedByName().trim()
-                : "Staff (" + ctx.userId().toString().substring(0, 8) + ")");
-        payment.setNotes(StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : null);
-
-        if (pending) {
-            payment.setVerificationStatus(VerificationStatus.PENDING_VERIFICATION);
-            payment.setAllocatedAmount(FeeBillingService.zero());
-            payment.setUnallocatedAmount(paymentAmount);
-        } else {
-            payment.setVerificationStatus(VerificationStatus.VERIFIED);
-            payment.setVerifiedByUserId(ctx.userId());
-            payment.setVerifiedAt(now);
-            payment.setAllocatedAmount(paymentAmount);
-            payment.setUnallocatedAmount(FeeBillingService.zero());
-        }
-
-        Payment savedPayment = paymentRepository.saveAndFlush(payment);
-
-        List<PaymentAllocation> savedAllocations = new ArrayList<>();
-        for (PlannedAllocation pa : plan) {
-            PaymentAllocation alloc = new PaymentAllocation();
-            alloc.setTenantId(tenantId);
-            alloc.setPaymentId(savedPayment.getId());
-            alloc.setInvoiceId(pa.invoice().getId());
-            alloc.setAllocatedAmount(pa.amount());
-            alloc.setActive(!pending);
-            savedAllocations.add(alloc);
-
-            if (!pending) {
-                FeeInvoice inv = pa.invoice();
-                inv.setPaidAmount(inv.getPaidAmount().add(pa.amount()));
-                FeeBillingService.recomputeInvoiceTotalsAndStatus(inv, today);
-                invoiceRepository.saveAndFlush(inv);
+        RecordedPaymentWork work = txTemplate.execute(status -> {
+            Optional<FeeDtos.PaymentDto> replay = idempotencyService.findReplayResponse(
+                    tenantId, OP_RECORD_PAYMENT, idempotencyKey, fingerprint, FeeDtos.PaymentDto.class
+            );
+            if (replay.isPresent()) {
+                return new RecordedPaymentWork(replay.get(), null);
             }
+
+            TenantProfileDto centre = tenantService.getCurrentCentre();
+            LocalDate today = todayInZone(centre.timezone());
+            LocalDate paymentDate = cmd.paymentDate() != null ? cmd.paymentDate() : today;
+            StudentDtos.StudentBrief student = studentService.findStudentBriefsForTenant(tenantId, List.of(cmd.studentId()))
+                    .get(cmd.studentId());
+            if (student == null) {
+                throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Student not found.");
+            }
+
+            List<PlannedAllocation> plan = buildAllocationPlan(tenantId, cmd.studentId(), paymentAmount, cmd.allocations());
+            boolean pending = Boolean.TRUE.equals(cmd.pendingVerification());
+            Instant now = clock.instant();
+
+            long receiptSeq = paymentRepository.countByTenantId(tenantId) + 1;
+            String receiptNumber = "RCPT-" + YearMonth.from(paymentDate).toString().replace("-", "")
+                    + "-" + String.format("%04d", receiptSeq);
+
+            Payment payment = new Payment();
+            payment.setTenantId(tenantId);
+            payment.setStudentId(student.id());
+            payment.setReceiptNumber(receiptNumber);
+            payment.setPaymentMethod(cmd.paymentMethod());
+            payment.setReferenceNumber(StringUtils.hasText(cmd.referenceNumber()) ? cmd.referenceNumber().trim() : null);
+            payment.setAmount(paymentAmount);
+            payment.setCurrencyCode(centre.currencyCode());
+            payment.setPaymentDate(paymentDate);
+            payment.setReceivedByUserId(ctx.userId());
+            payment.setReceivedByName(StringUtils.hasText(cmd.receivedByName())
+                    ? cmd.receivedByName().trim()
+                    : "Staff (" + ctx.userId().toString().substring(0, 8) + ")");
+            payment.setNotes(StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : null);
+
+            if (pending) {
+                payment.setVerificationStatus(VerificationStatus.PENDING_VERIFICATION);
+                payment.setAllocatedAmount(FeeBillingService.zero());
+                payment.setUnallocatedAmount(paymentAmount);
+            } else {
+                payment.setVerificationStatus(VerificationStatus.VERIFIED);
+                payment.setVerifiedByUserId(ctx.userId());
+                payment.setVerifiedAt(now);
+                payment.setAllocatedAmount(paymentAmount);
+                payment.setUnallocatedAmount(FeeBillingService.zero());
+            }
+
+            Payment savedPayment = paymentRepository.saveAndFlush(payment);
+
+            List<PaymentAllocation> savedAllocations = new ArrayList<>();
+            for (PlannedAllocation pa : plan) {
+                PaymentAllocation alloc = new PaymentAllocation();
+                alloc.setTenantId(tenantId);
+                alloc.setPaymentId(savedPayment.getId());
+                alloc.setInvoiceId(pa.invoice().getId());
+                alloc.setAllocatedAmount(pa.amount());
+                alloc.setActive(!pending);
+                savedAllocations.add(alloc);
+
+                if (!pending) {
+                    FeeInvoice inv = pa.invoice();
+                    inv.setPaidAmount(inv.getPaidAmount().add(pa.amount()));
+                    FeeBillingService.recomputeInvoiceTotalsAndStatus(inv, today);
+                    invoiceRepository.saveAndFlush(inv);
+                }
+            }
+            allocationRepository.saveAll(savedAllocations);
+
+            auditRecorder.record(
+                    tenantId,
+                    ctx.userId(),
+                    "FEE_PAYMENT_RECORDED",
+                    "PAYMENT",
+                    savedPayment.getId().toString(),
+                    null,
+                    Map.of(
+                            "receiptNumber", savedPayment.getReceiptNumber(),
+                            "amount", paymentAmount.toPlainString(),
+                            "method", savedPayment.getPaymentMethod().name(),
+                            "verificationStatus", savedPayment.getVerificationStatus().name()
+                    )
+            );
+
+            UUID outboxId = null;
+            boolean notifyReceipt = !pending && !Boolean.FALSE.equals(cmd.sendWhatsAppReceipt());
+            if (notifyReceipt) {
+                outboxId = enqueuePaymentReceiptOutbox(tenantId, savedPayment, student.fullName(), centre.name());
+            }
+
+            FeeDtos.PaymentDto response = hydratePayments(tenantId, List.of(savedPayment)).getFirst();
+            idempotencyService.recordResponse(
+                    tenantId, OP_RECORD_PAYMENT, idempotencyKey, fingerprint, 201, response
+            );
+            return new RecordedPaymentWork(response, outboxId);
+        });
+
+        if (work != null && work.outboxId() != null) {
+            dispatchPaymentReceiptSafely(work.outboxId());
         }
-        allocationRepository.saveAll(savedAllocations);
-
-        auditRecorder.record(
-                tenantId,
-                ctx.userId(),
-                "FEE_PAYMENT_RECORDED",
-                "PAYMENT",
-                savedPayment.getId().toString(),
-                null,
-                Map.of(
-                        "receiptNumber", savedPayment.getReceiptNumber(),
-                        "amount", paymentAmount.toPlainString(),
-                        "method", savedPayment.getPaymentMethod().name(),
-                        "verificationStatus", savedPayment.getVerificationStatus().name()
-                )
-        );
-
-        FeeDtos.PaymentDto response = hydratePayments(tenantId, List.of(savedPayment)).getFirst();
-        idempotencyService.recordResponse(
-                tenantId, OP_RECORD_PAYMENT, idempotencyKey, fingerprint, 201, response
-        );
-        return response;
+        return work != null ? work.payment() : null;
     }
 
-    @Transactional
     public FeeDtos.PaymentDto verifyPayment(UUID paymentId, boolean approve, String verificationNotes) {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
-        Payment payment = paymentRepository.findByIdAndTenantId(paymentId, tenantId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Payment record not found."));
 
-        if (payment.getVerificationStatus() != VerificationStatus.PENDING_VERIFICATION) {
-            throw new ApiException(
-                    ErrorCode.CONFLICT,
-                    "Only PENDING_VERIFICATION payments can be verified or rejected."
+        RecordedPaymentWork work = txTemplate.execute(status -> {
+            Payment payment = paymentRepository.findByIdAndTenantId(paymentId, tenantId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Payment record not found."));
+
+            if (payment.getVerificationStatus() != VerificationStatus.PENDING_VERIFICATION) {
+                throw new ApiException(
+                        ErrorCode.CONFLICT,
+                        "Only PENDING_VERIFICATION payments can be verified or rejected."
+                );
+            }
+
+            TenantProfileDto centre = tenantService.getCurrentCentre();
+            LocalDate today = todayInZone(centre.timezone());
+            Instant now = clock.instant();
+            payment.setVerifiedByUserId(ctx.userId());
+            payment.setVerifiedAt(now);
+            payment.setVerificationNotes(StringUtils.hasText(verificationNotes) ? verificationNotes.trim() : null);
+
+            if (!approve) {
+                payment.setVerificationStatus(VerificationStatus.REJECTED);
+                payment.setAllocatedAmount(FeeBillingService.zero());
+                payment.setUnallocatedAmount(FeeBillingService.zero());
+                Payment saved = paymentRepository.save(payment);
+                auditRecorder.record(
+                        tenantId, ctx.userId(), "FEE_PAYMENT_REJECTED", "PAYMENT",
+                        saved.getId().toString(), null,
+                        Map.of("receiptNumber", saved.getReceiptNumber())
+                );
+                return new RecordedPaymentWork(hydratePayments(tenantId, List.of(saved)).getFirst(), null);
+            }
+
+            List<PaymentAllocation> planned = allocationRepository.findByTenantIdAndPaymentIdOrderByCreatedAtAsc(tenantId, paymentId);
+            List<AllocationInput> plannedInputs = planned.stream()
+                    .map(pa -> new AllocationInput(pa.getInvoiceId(), pa.getAllocatedAmount()))
+                    .toList();
+
+            List<PlannedAllocation> validatedPlan = buildAllocationPlan(
+                    tenantId, payment.getStudentId(), payment.getAmount(), plannedInputs
             );
-        }
 
-        TenantProfileDto centre = tenantService.getCurrentCentre();
-        LocalDate today = todayInZone(centre.timezone());
-        Instant now = clock.instant();
-        payment.setVerifiedByUserId(ctx.userId());
-        payment.setVerifiedAt(now);
-        payment.setVerificationNotes(StringUtils.hasText(verificationNotes) ? verificationNotes.trim() : null);
+            // Replace inactive planned rows cleanly by marking them active against validated invoices
+            Map<UUID, FeeInvoice> invMap = validatedPlan.stream()
+                    .collect(Collectors.toMap(p -> p.invoice().getId(), PlannedAllocation::invoice));
+            for (PaymentAllocation pa : planned) {
+                FeeInvoice inv = invMap.get(pa.getInvoiceId());
+                if (inv == null) {
+                    throw new ApiException(ErrorCode.CONFLICT, "Invoice balance changed before payment verification.");
+                }
+                pa.setActive(true);
+                inv.setPaidAmount(inv.getPaidAmount().add(pa.getAllocatedAmount()));
+                FeeBillingService.recomputeInvoiceTotalsAndStatus(inv, today);
+                invoiceRepository.saveAndFlush(inv);
+            }
+            allocationRepository.saveAll(planned);
 
-        if (!approve) {
-            payment.setVerificationStatus(VerificationStatus.REJECTED);
-            payment.setAllocatedAmount(FeeBillingService.zero());
+            payment.setVerificationStatus(VerificationStatus.VERIFIED);
+            payment.setAllocatedAmount(payment.getAmount());
             payment.setUnallocatedAmount(FeeBillingService.zero());
             Payment saved = paymentRepository.save(payment);
+
             auditRecorder.record(
-                    tenantId, ctx.userId(), "FEE_PAYMENT_REJECTED", "PAYMENT",
+                    tenantId, ctx.userId(), "FEE_PAYMENT_VERIFIED", "PAYMENT",
                     saved.getId().toString(), null,
-                    Map.of("receiptNumber", saved.getReceiptNumber())
+                    Map.of("receiptNumber", saved.getReceiptNumber(), "amount", saved.getAmount().toPlainString())
             );
-            return hydratePayments(tenantId, List.of(saved)).getFirst();
+
+            StudentDtos.StudentBrief student = studentService
+                    .findStudentBriefsForTenant(tenantId, List.of(saved.getStudentId()))
+                    .get(saved.getStudentId());
+            String studentName = student != null ? student.fullName() : "Student";
+            UUID outboxId = enqueuePaymentReceiptOutbox(tenantId, saved, studentName, centre.name());
+
+            return new RecordedPaymentWork(hydratePayments(tenantId, List.of(saved)).getFirst(), outboxId);
+        });
+
+        if (work != null && work.outboxId() != null) {
+            dispatchPaymentReceiptSafely(work.outboxId());
         }
+        return work != null ? work.payment() : null;
+    }
 
-        List<PaymentAllocation> planned = allocationRepository.findByTenantIdAndPaymentIdOrderByCreatedAtAsc(tenantId, paymentId);
-        List<AllocationInput> plannedInputs = planned.stream()
-                .map(pa -> new AllocationInput(pa.getInvoiceId(), pa.getAllocatedAmount()))
-                .toList();
+    private UUID enqueuePaymentReceiptOutbox(
+            UUID tenantId,
+            Payment savedPayment,
+            String studentName,
+            String centreName
+    ) {
+        BigDecimal remainingBalance = invoiceRepository
+                .findByTenantIdAndStudentIdAndStatusInOrderByDueDateAscCreatedAtAsc(
+                        tenantId,
+                        savedPayment.getStudentId(),
+                        List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE)
+                )
+                .stream()
+                .map(FeeInvoice::getBalanceAmount)
+                .reduce(FeeBillingService.zero(), BigDecimal::add);
 
-        List<PlannedAllocation> validatedPlan = buildAllocationPlan(
-                tenantId, payment.getStudentId(), payment.getAmount(), plannedInputs
+        List<String> params = List.of(
+                savedPayment.getCurrencyCode(),
+                savedPayment.getAmount().setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                studentName,
+                savedPayment.getReceiptNumber(),
+                savedPayment.getCurrencyCode(),
+                remainingBalance.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                centreName
         );
+        return notificationService.enqueueStudentWhatsApp(new NotificationService.EnqueueWhatsAppCommand(
+                tenantId,
+                savedPayment.getStudentId(),
+                NotificationService.EVENT_PAYMENT_CONFIRMATION,
+                NotificationService.EVENT_PAYMENT_CONFIRMATION,
+                PAYMENT_RECEIPT_TEMPLATE_CODE,
+                "Payment Confirmation Receipt",
+                "Hello, payment of {{1}} {{2}} for {{3}} received (Receipt {{4}}). Remaining balance: {{5}} {{6}} ({{7}}).",
+                params,
+                "PAYMENT",
+                savedPayment.getId()
+        ));
+    }
 
-        // Replace inactive planned rows cleanly by marking them active against validated invoices
-        Map<UUID, FeeInvoice> invMap = validatedPlan.stream()
-                .collect(Collectors.toMap(p -> p.invoice().getId(), PlannedAllocation::invoice));
-        for (PaymentAllocation pa : planned) {
-            FeeInvoice inv = invMap.get(pa.getInvoiceId());
-            if (inv == null) {
-                throw new ApiException(ErrorCode.CONFLICT, "Invoice balance changed before payment verification.");
-            }
-            pa.setActive(true);
-            inv.setPaidAmount(inv.getPaidAmount().add(pa.getAllocatedAmount()));
-            FeeBillingService.recomputeInvoiceTotalsAndStatus(inv, today);
-            invoiceRepository.saveAndFlush(inv);
+    private void dispatchPaymentReceiptSafely(UUID outboxId) {
+        try {
+            workerService.processOutboxEventAndDeliverNow(outboxId);
+        } catch (Exception ex) {
+            // Non-blocking safeguard: outbox event remains durably queued for NotificationWorkerService
+            log.warn("Immediate payment receipt dispatch failed for outboxId={}; background worker will retry.", outboxId, ex);
         }
-        allocationRepository.saveAll(planned);
-
-        payment.setVerificationStatus(VerificationStatus.VERIFIED);
-        payment.setAllocatedAmount(payment.getAmount());
-        payment.setUnallocatedAmount(FeeBillingService.zero());
-        Payment saved = paymentRepository.save(payment);
-
-        auditRecorder.record(
-                tenantId, ctx.userId(), "FEE_PAYMENT_VERIFIED", "PAYMENT",
-                saved.getId().toString(), null,
-                Map.of("receiptNumber", saved.getReceiptNumber(), "amount", saved.getAmount().toPlainString())
-        );
-        return hydratePayments(tenantId, List.of(saved)).getFirst();
     }
 
     @Transactional
@@ -680,6 +772,9 @@ public class PaymentLedgerService {
         );
     }
 
+    private record RecordedPaymentWork(FeeDtos.PaymentDto payment, UUID outboxId) {
+    }
+
     private record PlannedAllocation(FeeInvoice invoice, BigDecimal amount) {
     }
 
@@ -704,8 +799,23 @@ public class PaymentLedgerService {
             String receivedByName,
             Boolean pendingVerification,
             String notes,
-            List<AllocationInput> allocations
+            List<AllocationInput> allocations,
+            Boolean sendWhatsAppReceipt
     ) {
+        public RecordPaymentCommand(
+                UUID studentId,
+                BigDecimal amount,
+                PaymentMethod paymentMethod,
+                String referenceNumber,
+                LocalDate paymentDate,
+                String receivedByName,
+                Boolean pendingVerification,
+                String notes,
+                List<AllocationInput> allocations
+        ) {
+            this(studentId, amount, paymentMethod, referenceNumber, paymentDate,
+                    receivedByName, pendingVerification, notes, allocations, Boolean.TRUE);
+        }
     }
 
     public record ApplyAdjustmentCommand(

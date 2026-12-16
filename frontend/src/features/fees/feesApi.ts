@@ -299,6 +299,7 @@ export function recordPayment(
     pendingVerification?: boolean;
     notes?: string;
     allocations?: Array<{ invoiceId: string; amount: number }>;
+    sendWhatsAppReceipt?: boolean;
   },
   idempotencyKey?: string
 ): Promise<PaymentDto> {

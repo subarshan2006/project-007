@@ -2,6 +2,7 @@ package com.tutorflow.fee.service;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -22,12 +23,15 @@ import com.tutorflow.fee.domain.ReminderStatus;
 import com.tutorflow.fee.repository.FeeInvoiceRepository;
 import com.tutorflow.fee.repository.FeeReminderRepository;
 import com.tutorflow.notification.service.NotificationService;
+import com.tutorflow.notification.service.NotificationWorkerService;
 import com.tutorflow.student.service.StudentDtos;
 import com.tutorflow.student.service.StudentService;
 import com.tutorflow.tenant.service.TenantProfileDto;
 import com.tutorflow.tenant.service.TenantService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Evaluates UPCOMING, DUE_DATE, and OVERDUE fee reminders idempotently,
@@ -40,123 +44,204 @@ public class FeeReminderService {
     private final FeeInvoiceRepository invoiceRepository;
     private final FeeReminderRepository reminderRepository;
     private final NotificationService notificationService;
+    private final NotificationWorkerService workerService;
     private final StudentService studentService;
     private final TenantService tenantService;
     private final AuditRecorder auditRecorder;
+    private final TransactionTemplate txTemplate;
     private final Clock clock;
 
     public FeeReminderService(
             FeeInvoiceRepository invoiceRepository,
             FeeReminderRepository reminderRepository,
             NotificationService notificationService,
+            NotificationWorkerService workerService,
             StudentService studentService,
             TenantService tenantService,
             AuditRecorder auditRecorder,
+            PlatformTransactionManager transactionManager,
             Clock clock
     ) {
         this.invoiceRepository = invoiceRepository;
         this.reminderRepository = reminderRepository;
         this.notificationService = notificationService;
+        this.workerService = workerService;
         this.studentService = studentService;
         this.tenantService = tenantService;
         this.auditRecorder = auditRecorder;
+        this.txTemplate = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
 
-    @Transactional
     public FeeDtos.ReminderRunSummary runDueReminders(LocalDate overrideDate, int upcomingWindowDays) {
         TenantContext ctx = requireContext();
-        UUID tenantId = ctx.tenantId();
-        TenantProfileDto centre = tenantService.getCurrentCentre();
-        LocalDate asOfDate = overrideDate != null ? overrideDate : todayInZone(centre.timezone());
+        return runDueRemindersForTenant(ctx.tenantId(), ctx.userId(), overrideDate, upcomingWindowDays);
+    }
+
+    public FeeDtos.ReminderRunSummary runDueRemindersForTenant(
+            UUID tenantId,
+            UUID actorUserId,
+            LocalDate overrideDate,
+            int upcomingWindowDays
+    ) {
         int windowDays = Math.max(upcomingWindowDays, 0);
 
-        List<FeeInvoice> openInvoices = invoiceRepository.findByTenantIdAndStatusInOrderByDueDateAsc(
-                tenantId,
-                List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE)
-        );
+        PreparedRemindersBatch prepared = txTemplate.execute(status -> {
+            TenantProfileDto centre = tenantService.findSummary(tenantId)
+                    .orElseThrow(() -> new IllegalStateException("Tenant not found: " + tenantId));
+            LocalDate asOfDate = overrideDate != null ? overrideDate : todayInZone(centre.timezone());
 
-        Set<UUID> studentIds = openInvoices.stream().map(FeeInvoice::getStudentId).collect(Collectors.toSet());
-        Map<UUID, StudentDtos.StudentBrief> students = studentService.findStudentBriefsForTenant(tenantId, studentIds);
+            List<FeeInvoice> openInvoices = invoiceRepository.findByTenantIdAndStatusInOrderByDueDateAsc(
+                    tenantId,
+                    List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE)
+            );
 
-        int sentCount = 0;
-        int skippedCount = 0;
-        List<FeeDtos.FeeReminderDto> results = new ArrayList<>();
+            Set<UUID> studentIds = openInvoices.stream().map(FeeInvoice::getStudentId).collect(Collectors.toSet());
+            Map<UUID, StudentDtos.StudentBrief> students = studentIds.isEmpty()
+                    ? Map.of()
+                    : studentService.findStudentBriefsForTenant(tenantId, studentIds);
 
-        for (FeeInvoice staleCandidate : openInvoices) {
-            // Re-read authoritative row to prevent sending reminder right after concurrent payment
-            FeeInvoice inv = invoiceRepository.findByIdAndTenantId(staleCandidate.getId(), tenantId).orElse(null);
-            if (inv == null || inv.getBalanceAmount().compareTo(BigDecimal.ZERO) <= 0
-                    || inv.getStatus() == InvoiceStatus.PAID
-                    || inv.getStatus() == InvoiceStatus.WAIVED
-                    || inv.getStatus() == InvoiceStatus.VOID) {
-                continue;
+            List<QueuedReminderWork> queued = new ArrayList<>();
+            for (FeeInvoice staleCandidate : openInvoices) {
+                FeeInvoice inv = invoiceRepository.findByIdAndTenantId(staleCandidate.getId(), tenantId).orElse(null);
+                if (inv == null || inv.getBalanceAmount().compareTo(BigDecimal.ZERO) <= 0
+                        || inv.getStatus() == InvoiceStatus.PAID
+                        || inv.getStatus() == InvoiceStatus.WAIVED
+                        || inv.getStatus() == InvoiceStatus.VOID) {
+                    continue;
+                }
+
+                ReminderStage stage = resolveReminderStage(asOfDate, inv.getDueDate(), windowDays);
+                if (stage == null) {
+                    continue;
+                }
+                if (reminderRepository.existsByTenantIdAndInvoiceIdAndReminderTypeAndScheduledDate(
+                        tenantId, inv.getId(), stage, asOfDate)) {
+                    continue;
+                }
+
+                UUID outboxId = notificationService.enqueueFeeReminderOutbox(
+                        tenantId,
+                        inv.getStudentId(),
+                        inv.getId(),
+                        stage.name(),
+                        inv.getInvoiceNumber(),
+                        inv.getBalanceAmount(),
+                        inv.getCurrencyCode(),
+                        inv.getDueDate(),
+                        centre.name()
+                );
+
+                FeeReminder reminder = new FeeReminder();
+                reminder.setTenantId(tenantId);
+                reminder.setInvoiceId(inv.getId());
+                reminder.setStudentId(inv.getStudentId());
+                reminder.setReminderType(stage);
+                reminder.setScheduledDate(asOfDate);
+                reminder.setStatus(ReminderStatus.QUEUED);
+                FeeReminder savedRem = reminderRepository.saveAndFlush(reminder);
+
+                StudentDtos.StudentBrief sb = students.get(inv.getStudentId());
+                queued.add(new QueuedReminderWork(
+                        savedRem.getId(),
+                        inv.getId(),
+                        inv.getInvoiceNumber(),
+                        sb != null ? sb.fullName() : "Student",
+                        stage,
+                        outboxId
+                ));
             }
+            return new PreparedRemindersBatch(asOfDate, queued);
+        });
 
-            ReminderStage stage = resolveReminderStage(asOfDate, inv.getDueDate(), windowDays);
-            if (stage == null) {
-                continue;
-            }
-            if (reminderRepository.existsByTenantIdAndInvoiceIdAndReminderTypeAndScheduledDate(
-                    tenantId, inv.getId(), stage, asOfDate)) {
-                continue;
-            }
-
-            NotificationService.FeeReminderDispatchOutcome dispatch =
-                    notificationService.sendFeeReminderNotification(
-                            tenantId,
-                            inv.getStudentId(),
-                            stage.name(),
-                            inv.getInvoiceNumber(),
-                            inv.getBalanceAmount(),
-                            inv.getCurrencyCode(),
-                            inv.getDueDate()
-                    );
-
-            FeeReminder reminder = new FeeReminder();
-            reminder.setTenantId(tenantId);
-            reminder.setInvoiceId(inv.getId());
-            reminder.setStudentId(inv.getStudentId());
-            reminder.setGuardianId(dispatch.guardianId());
-            reminder.setNotificationId(dispatch.notificationId());
-            reminder.setReminderType(stage);
-            reminder.setScheduledDate(asOfDate);
-
-            if (dispatch.sent()) {
-                reminder.setStatus(ReminderStatus.SENT);
-                reminder.setSentAt(clock.instant());
-                inv.setReminderStage(stage);
-                inv.setLastRemindedAt(clock.instant());
-                invoiceRepository.save(inv);
-                sentCount++;
-            } else {
-                reminder.setStatus(ReminderStatus.SKIPPED);
-                reminder.setSkipReason(dispatch.failureCode() != null
-                        ? dispatch.failureCode() + ": " + dispatch.failureReason()
-                        : dispatch.failureReason());
-                skippedCount++;
-            }
-
-            FeeReminder savedRem = reminderRepository.save(reminder);
-            StudentDtos.StudentBrief sb = students.get(inv.getStudentId());
-            results.add(FeeDtos.FeeReminderDto.from(
-                    savedRem,
-                    inv.getInvoiceNumber(),
-                    sb != null ? sb.fullName() : "Student"
+        if (prepared == null || prepared.items().isEmpty()) {
+            LocalDate asOf = prepared != null
+                    ? prepared.asOfDate()
+                    : todayInZone(tenantService.findSummary(tenantId).orElseThrow().timezone());
+            txTemplate.executeWithoutResult(status -> auditRecorder.record(
+                    tenantId, actorUserId, "FEE_REMINDERS_PROCESSED", "FEE_REMINDER",
+                    asOf.toString(), null, Map.of("sentCount", 0, "skippedCount", 0, "queuedCount", 0)
             ));
+            return new FeeDtos.ReminderRunSummary(asOf, 0, 0, 0, List.of());
         }
 
-        auditRecorder.record(
-                tenantId,
-                ctx.userId(),
-                "FEE_REMINDERS_PROCESSED",
-                "FEE_REMINDER",
-                asOfDate.toString(),
-                null,
-                Map.of("sentCount", sentCount, "skippedCount", skippedCount)
-        );
+        List<DispatchedReminderWork> dispatched = new ArrayList<>(prepared.items().size());
+        for (QueuedReminderWork item : prepared.items()) {
+            NotificationWorkerService.ImmediateDispatchResult dispatch =
+                    workerService.processOutboxEventAndDeliverNow(item.outboxEventId());
+            dispatched.add(new DispatchedReminderWork(item, dispatch));
+        }
 
-        return new FeeDtos.ReminderRunSummary(asOfDate, results.size(), sentCount, skippedCount, results);
+        return txTemplate.execute(status -> {
+            int sentCount = 0;
+            int skippedCount = 0;
+            int queuedCount = 0;
+            List<FeeDtos.FeeReminderDto> results = new ArrayList<>(dispatched.size());
+            Instant now = clock.instant();
+
+            for (DispatchedReminderWork work : dispatched) {
+                QueuedReminderWork item = work.item();
+                NotificationWorkerService.ImmediateDispatchResult dispatch = work.dispatch();
+                FeeReminder reminder = reminderRepository.findById(item.reminderId()).orElseThrow();
+                reminder.setGuardianId(dispatch.guardianId());
+                reminder.setNotificationId(dispatch.notificationId());
+
+                if (dispatch.sent()) {
+                    reminder.setStatus(ReminderStatus.SENT);
+                    reminder.setSentAt(now);
+                    FeeInvoice inv = invoiceRepository.findByIdAndTenantId(item.invoiceId(), tenantId).orElse(null);
+                    if (inv != null) {
+                        inv.setReminderStage(item.stage());
+                        inv.setLastRemindedAt(now);
+                        invoiceRepository.save(inv);
+                    }
+                    sentCount++;
+                } else if (dispatch.queuedForRetry()) {
+                    reminder.setStatus(ReminderStatus.QUEUED);
+                    queuedCount++;
+                } else {
+                    reminder.setStatus(ReminderStatus.SKIPPED);
+                    reminder.setSkipReason(dispatch.failureCode() != null
+                            ? dispatch.failureCode() + ": " + dispatch.failureReason()
+                            : dispatch.failureReason());
+                    skippedCount++;
+                }
+
+                FeeReminder savedRem = reminderRepository.save(reminder);
+                results.add(FeeDtos.FeeReminderDto.from(savedRem, item.invoiceNumber(), item.studentName()));
+            }
+
+            auditRecorder.record(
+                    tenantId,
+                    actorUserId,
+                    "FEE_REMINDERS_PROCESSED",
+                    "FEE_REMINDER",
+                    prepared.asOfDate().toString(),
+                    null,
+                    Map.of("sentCount", sentCount, "skippedCount", skippedCount, "queuedCount", queuedCount)
+            );
+
+            return new FeeDtos.ReminderRunSummary(prepared.asOfDate(), results.size(), sentCount, skippedCount, results);
+        });
+    }
+
+    private record PreparedRemindersBatch(LocalDate asOfDate, List<QueuedReminderWork> items) {
+    }
+
+    private record QueuedReminderWork(
+            UUID reminderId,
+            UUID invoiceId,
+            String invoiceNumber,
+            String studentName,
+            ReminderStage stage,
+            UUID outboxEventId
+    ) {
+    }
+
+    private record DispatchedReminderWork(
+            QueuedReminderWork item,
+            NotificationWorkerService.ImmediateDispatchResult dispatch
+    ) {
     }
 
     @Transactional(readOnly = true)

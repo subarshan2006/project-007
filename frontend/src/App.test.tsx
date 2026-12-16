@@ -2146,4 +2146,57 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       expect(screen.getByText(/\[TEST\]/)).toBeInTheDocument();
     });
   });
+
+  it('supports one-click Demo Login into the local dev workspace', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (url.endsWith('/api/v1/system/health')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'UP',
+              service: 'tutorflow-backend',
+              profile: 'dev',
+              utcTimestamp: '2026-12-16T12:00:00Z',
+            }),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/dev/demo-login')) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        expect(body.role).toBe('ADMIN');
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_SESSION),
+        } as Response;
+      }
+
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in Demo Login test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Demo Login \(Admin\)/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Demo Login \(Admin\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('ADMIN MODE • Centre-Wide')).toBeInTheDocument();
+      expect(screen.getByText('Apex Science Academy • Asia/Kolkata')).toBeInTheDocument();
+    });
+  });
 });
