@@ -20,6 +20,41 @@ export type AttemptOutcome =
   | 'TRANSIENT_FAILURE'
   | 'PERMANENT_FAILURE';
 
+export type WhatsAppConnectionStatus =
+  | 'DISCONNECTED'
+  | 'CONNECTING'
+  | 'QR_READY'
+  | 'CONNECTED'
+  | 'ERROR';
+
+export interface WhatsAppSessionDto {
+  status: WhatsAppConnectionStatus;
+  phoneNumber?: string | null;
+  displayName?: string | null;
+  qrCodeDataUrl?: string | null;
+  lastError?: string | null;
+  bridgeEnabled: boolean;
+  bridgeAvailable: boolean;
+  deliveryMode: string;
+  connectedAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface WhatsAppTestSendResponse {
+  sent: boolean;
+  recipientPhone: string;
+  providerMessageId?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface QueueStudentMessagesSummary {
+  requestedCount: number;
+  queuedCount: number;
+  failedCount: number;
+  cancelledCount: number;
+}
+
 export interface NotificationTemplateDto {
   id: string;
   code: string;
@@ -177,6 +212,42 @@ export function updateNotificationTemplate(
 ): Promise<NotificationTemplateDto> {
   return apiFetch<NotificationTemplateDto>(`/api/v1/notifications/templates/${templateId}`, {
     method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchWhatsAppSessionStatus(): Promise<WhatsAppSessionDto> {
+  return apiFetch<WhatsAppSessionDto>('/api/v1/notifications/whatsapp/status');
+}
+
+export function connectWhatsAppQr(): Promise<WhatsAppSessionDto> {
+  return apiFetch<WhatsAppSessionDto>('/api/v1/notifications/whatsapp/connect', {
+    method: 'POST',
+  });
+}
+
+export function disconnectWhatsAppQr(): Promise<WhatsAppSessionDto> {
+  return apiFetch<WhatsAppSessionDto>('/api/v1/notifications/whatsapp/disconnect', {
+    method: 'POST',
+  });
+}
+
+export function sendWhatsAppTestMessage(payload: {
+  recipientPhone: string;
+  message: string;
+}): Promise<WhatsAppTestSendResponse> {
+  return apiFetch<WhatsAppTestSendResponse>('/api/v1/notifications/whatsapp/test-send', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function queueStudentWhatsAppMessages(payload: {
+  studentIds: string[];
+  message: string;
+}): Promise<QueueStudentMessagesSummary> {
+  return apiFetch<QueueStudentMessagesSummary>('/api/v1/notifications/queue-students', {
+    method: 'POST',
     body: JSON.stringify(payload),
   });
 }

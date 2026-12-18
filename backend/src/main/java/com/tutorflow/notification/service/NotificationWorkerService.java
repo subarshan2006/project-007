@@ -175,6 +175,40 @@ public class NotificationWorkerService {
         );
     }
 
+    /**
+     * Enqueues one separate notification per student and materializes each as {@code QUEUED}
+     * (or {@code FAILED}/{@code CANCELLED} if guardian consent/phone is missing) without dispatching yet.
+     */
+    public NotificationDtos.QueueStudentMessagesSummary queueOnlyForStudents(List<UUID> studentIds, String message) {
+        List<UUID> outboxIds = notificationService.enqueueManualStudentMessages(studentIds, message);
+        int queuedCount = 0;
+        int failedCount = 0;
+        int cancelledCount = 0;
+
+        for (UUID outboxId : outboxIds) {
+            notificationService.processSingleOutboxEvent(outboxId);
+            Optional<Notification> notifOpt = notificationRepository.findFirstBySourceOutboxEventId(outboxId);
+            if (notifOpt.isEmpty()) {
+                continue;
+            }
+            NotificationStatus st = notifOpt.get().getStatus();
+            if (st == NotificationStatus.QUEUED || st == NotificationStatus.PENDING) {
+                queuedCount++;
+            } else if (st == NotificationStatus.FAILED) {
+                failedCount++;
+            } else if (st == NotificationStatus.CANCELLED) {
+                cancelledCount++;
+            }
+        }
+
+        return new NotificationDtos.QueueStudentMessagesSummary(
+                outboxIds.size(),
+                queuedCount,
+                failedCount,
+                cancelledCount
+        );
+    }
+
     public record ImmediateDispatchResult(
             boolean attempted,
             boolean sent,

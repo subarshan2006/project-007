@@ -22,6 +22,10 @@ import {
 } from '../../shared/auth/authApi';
 import { useAuth } from '../../shared/auth/AuthContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
+import {
+  type WhatsAppSessionDto,
+  fetchWhatsAppSessionStatus,
+} from '../notifications/notificationsApi';
 
 export function CentreSettingsView() {
   const { centre, updateCentreState, signOutAll } = useAuth();
@@ -51,20 +55,25 @@ export function CentreSettingsView() {
   const [hasNextAudit, setHasNextAudit] = useState(false);
   const [hasPrevAudit, setHasPrevAudit] = useState(false);
   const [loadingMeta, setLoadingMeta] = useState(true);
+  const [waSession, setWaSession] = useState<WhatsAppSessionDto | null>(null);
 
   const loadOperationalData = useCallback(async (page: number) => {
     setLoadingMeta(true);
     try {
-      const [sessionList, memberList, auditPageRes] = await Promise.all([
+      const [sessionList, memberList, auditPageRes, waStatus] = await Promise.all([
         listActiveSessions(),
         fetchCentreMembers(),
         fetchCentreAuditLogs(page, 10),
+        fetchWhatsAppSessionStatus().catch(() => null),
       ]);
       setSessions(sessionList);
       setMembers(memberList);
       setAuditLogs(auditPageRes.items);
       setHasNextAudit(auditPageRes.hasNext);
       setHasPrevAudit(auditPageRes.hasPrevious);
+      if (waStatus) {
+        setWaSession(waStatus);
+      }
     } catch (err) {
       setFeedback({
         tone: 'absent',
@@ -294,25 +303,34 @@ export function CentreSettingsView() {
             </select>
           </div>
 
-          <div className="sm:col-span-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] p-3.5">
-            <label
-              htmlFor="centre-whatsapp-enabled"
-              className="flex items-start gap-2.5 text-sm font-medium text-[var(--tf-navy-900)] cursor-pointer"
-            >
-              <input
-                id="centre-whatsapp-enabled"
-                type="checkbox"
-                checked={whatsappEnabled}
-                onChange={(e) => setWhatsappEnabled(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-[var(--tf-border-input)]"
-              />
-              <span>
-                Enable WhatsApp Automated Absent Notifications
-                <span className="block text-xs font-normal text-[var(--tf-text-secondary)]">
-                  Automatically queue and dispatch approved Cloud API WhatsApp alerts to opted-in guardians when class attendance is finalized.
+          <div className="sm:col-span-2 rounded-lg border border-[var(--tf-border-subtle)] bg-[var(--tf-bg-subtle)] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="centre-whatsapp-enabled"
+                className="flex items-start gap-2.5 text-sm font-medium text-[var(--tf-navy-900)] cursor-pointer"
+              >
+                <input
+                  id="centre-whatsapp-enabled"
+                  type="checkbox"
+                  checked={whatsappEnabled}
+                  onChange={(e) => setWhatsappEnabled(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-[var(--tf-border-input)]"
+                />
+                <span>
+                  Enable WhatsApp Automated Notifications
+                  <span className="block text-xs font-normal text-[var(--tf-text-secondary)]">
+                    Automatically queue and dispatch WhatsApp alerts to opted-in guardians via your connected QR WhatsApp number or Cloud API.
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+              {waSession && (
+                <StatusBadge tone={waSession.status === 'CONNECTED' ? 'present' : 'neutral'}>
+                  {waSession.status === 'CONNECTED'
+                    ? `QR Linked: ${waSession.phoneNumber ?? 'Connected'}`
+                    : 'QR Not Linked (Connect in WhatsApp Logs)'}
+                </StatusBadge>
+              )}
+            </div>
           </div>
 
           <div className="sm:col-span-2 flex justify-end">

@@ -17,8 +17,29 @@ public interface WhatsAppGateway {
             String recipientPhone,
             String providerTemplateName,
             String languageCode,
-            List<String> bodyParameters
+            List<String> bodyParameters,
+            String renderedMessage
     ) {
+        public SendTemplateCommand(
+                UUID tenantId,
+                UUID notificationId,
+                String recipientPhone,
+                String providerTemplateName,
+                String languageCode,
+                List<String> bodyParameters
+        ) {
+            this(tenantId, notificationId, recipientPhone, providerTemplateName, languageCode, bodyParameters, null);
+        }
+
+        public String resolvedTextMessage() {
+            if (renderedMessage != null && !renderedMessage.isBlank()) {
+                return renderedMessage.trim();
+            }
+            if (bodyParameters != null && !bodyParameters.isEmpty()) {
+                return String.join(" ", bodyParameters);
+            }
+            return providerTemplateName != null ? providerTemplateName : "TutorFlow Notification";
+        }
     }
 
     record SendResult(

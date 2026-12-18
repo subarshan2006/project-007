@@ -20,6 +20,11 @@ tutorflow:
     scheduler-enabled: false
     max-retries: 3
     base-retry-delay-seconds: 0
+    bridge:
+      enabled: false
+      base-url: http://127.0.0.1:3001
+      secret: ""
+      timeout-seconds: 5
   scheduler:
     enabled: false
     announcements-poll-delay-ms: 60000

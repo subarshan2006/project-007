@@ -95,6 +95,11 @@ tutorflow:
     scheduler-enabled: ${TUTORFLOW_WHATSAPP_SCHEDULER_ENABLED:true}
     max-retries: 3
     base-retry-delay-seconds: 30
+    bridge:
+      enabled: ${TUTORFLOW_WHATSAPP_BRIDGE_ENABLED:true}
+      base-url: ${TUTORFLOW_WHATSAPP_BRIDGE_URL:http://localhost:3001}
+      secret: ${TUTORFLOW_WHATSAPP_BRIDGE_SECRET:}
+      timeout-seconds: ${TUTORFLOW_WHATSAPP_BRIDGE_TIMEOUT_SECONDS:15}
   scheduler:
     enabled: ${TUTORFLOW_SCHEDULER_ENABLED:true}
     announcements-poll-delay-ms: ${TUTORFLOW_SCHEDULER_ANNOUNCEMENTS_POLL_MS:60000}

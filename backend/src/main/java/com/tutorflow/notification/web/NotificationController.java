@@ -8,10 +8,12 @@ import com.tutorflow.notification.domain.TemplateApprovalStatus;
 import com.tutorflow.notification.service.NotificationDtos;
 import com.tutorflow.notification.service.NotificationService;
 import com.tutorflow.notification.service.NotificationWorkerService;
+import com.tutorflow.notification.service.WhatsAppSessionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -36,13 +38,16 @@ public class NotificationController {
 
     private final NotificationService notificationService;
     private final NotificationWorkerService workerService;
+    private final WhatsAppSessionService whatsAppSessionService;
 
     public NotificationController(
             NotificationService notificationService,
-            NotificationWorkerService workerService
+            NotificationWorkerService workerService,
+            WhatsAppSessionService whatsAppSessionService
     ) {
         this.notificationService = notificationService;
         this.workerService = workerService;
+        this.whatsAppSessionService = whatsAppSessionService;
     }
 
     @GetMapping("/templates")
@@ -112,11 +117,62 @@ public class NotificationController {
         return ResponseEntity.ok(workerService.processCurrentTenantPending());
     }
 
+    @PostMapping("/queue-students")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
+    @Operation(summary = "Queue a separate WhatsApp message for each selected student to their parent/guardian number")
+    public ResponseEntity<NotificationDtos.QueueStudentMessagesSummary> queueStudentMessages(
+            @Valid @RequestBody QueueStudentMessagesRequest request
+    ) {
+        return ResponseEntity.ok(workerService.queueOnlyForStudents(request.studentIds(), request.message()));
+    }
+
     @PostMapping("/{notificationId}/retry")
     @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
     @Operation(summary = "Queue a failed notification for immediate retry after resolving recipient/template issues")
     public ResponseEntity<NotificationDtos.NotificationDto> retryFailed(@PathVariable UUID notificationId) {
         return ResponseEntity.ok(notificationService.retryFailedNotification(notificationId));
+    }
+
+    @GetMapping("/whatsapp/status")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE') or hasAuthority('ATTENDANCE_VIEW_ALL')")
+    @Operation(summary = "Get current WhatsApp Web QR connection status for this centre")
+    public ResponseEntity<NotificationDtos.WhatsAppSessionDto> getWhatsAppSessionStatus() {
+        return ResponseEntity.ok(whatsAppSessionService.getCurrentTenantStatus());
+    }
+
+    @PostMapping("/whatsapp/connect")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
+    @Operation(summary = "Initiate or refresh WhatsApp Web QR connection for this centre")
+    public ResponseEntity<NotificationDtos.WhatsAppSessionDto> connectWhatsAppQr() {
+        return ResponseEntity.ok(whatsAppSessionService.connectCurrentTenant());
+    }
+
+    @PostMapping("/whatsapp/disconnect")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
+    @Operation(summary = "Disconnect linked WhatsApp Web QR session for this centre")
+    public ResponseEntity<NotificationDtos.WhatsAppSessionDto> disconnectWhatsAppQr() {
+        return ResponseEntity.ok(whatsAppSessionService.disconnectCurrentTenant());
+    }
+
+    @PostMapping("/whatsapp/test-send")
+    @PreAuthorize("hasAuthority('CENTRE_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
+    @Operation(summary = "Send a direct test WhatsApp message using the connected QR session")
+    public ResponseEntity<NotificationDtos.WhatsAppTestSendResponse> sendWhatsAppTest(
+            @Valid @RequestBody WhatsAppTestSendRequest request
+    ) {
+        return ResponseEntity.ok(whatsAppSessionService.sendTestMessage(request.recipientPhone(), request.message()));
+    }
+
+    public record WhatsAppTestSendRequest(
+            @NotBlank @Size(min = 8, max = 32) String recipientPhone,
+            @NotBlank @Size(min = 1, max = 1000) String message
+    ) {
+    }
+
+    public record QueueStudentMessagesRequest(
+            @NotEmpty List<UUID> studentIds,
+            @NotBlank @Size(min = 1, max = 1000) String message
+    ) {
     }
 
     public record CreateTemplateRequest(

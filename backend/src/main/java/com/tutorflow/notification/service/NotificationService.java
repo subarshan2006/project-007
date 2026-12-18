@@ -87,6 +87,7 @@ public class NotificationService implements StudentCommunicationTabPort {
     public static final String EVENT_ANNOUNCEMENT = "ANNOUNCEMENT";
     public static final String EVENT_PAYMENT_CONFIRMATION = "PAYMENT_CONFIRMATION";
     public static final String EVENT_TEST_RESULT_PUBLISHED = "TEST_RESULT_PUBLISHED";
+    public static final String EVENT_MANUAL_STUDENT_MESSAGE = "MANUAL_STUDENT_MESSAGE";
     public static final String DEFAULT_FEE_TEMPLATE_CODE = "FEE_REMINDER_V1";
     private static final String DEFAULT_TEMPLATE_CODE = "ABSENT_ALERT_V1";
     private static final String PROVIDER_NAME = "WHATSAPP_CLOUD_API";
@@ -499,7 +500,8 @@ public class NotificationService implements StudentCommunicationTabPort {
                 notification.getRecipientPhone(),
                 notification.getTemplateName(),
                 notification.getLanguageCode(),
-                notification.getTemplateParams()
+                notification.getTemplateParams(),
+                notification.getRenderedMessage()
         ));
 
         NotificationAttempt attempt = new NotificationAttempt();
@@ -759,6 +761,109 @@ public class NotificationService implements StudentCommunicationTabPort {
                 "FEE_INVOICE",
                 invoiceId
         ));
+    }
+
+    @Transactional
+    public List<UUID> enqueueManualStudentMessages(List<UUID> studentIds, String rawMessage) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        if (studentIds == null || studentIds.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Select at least one student.");
+        }
+        if (!StringUtils.hasText(rawMessage)) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Message body is required.");
+        }
+
+        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
+        if (centre == null || !centre.whatsappEnabled()) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT,
+                    "WhatsApp automation is disabled. Enable it before queueing student messages."
+            );
+        }
+
+        List<UUID> uniqueIds = studentIds.stream()
+                .filter(id -> id != null)
+                .distinct()
+                .toList();
+        if (uniqueIds.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Select at least one valid student.");
+        }
+
+        Map<UUID, StudentDtos.StudentBrief> briefs = studentService.findStudentBriefsForTenant(tenantId, uniqueIds);
+        for (UUID studentId : uniqueIds) {
+            if (!briefs.containsKey(studentId)) {
+                throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Student not found in this centre.");
+            }
+        }
+
+        String templateText = rawMessage.trim();
+        String centreName = centre.name();
+        List<UUID> outboxIds = new ArrayList<>(uniqueIds.size());
+
+        for (UUID studentId : uniqueIds) {
+            StudentDtos.StudentBrief brief = briefs.get(studentId);
+            String studentName = brief != null ? brief.fullName() : "Student";
+            String guardianName = resolvePreferredGuardianDisplayName(tenantId, studentId);
+            String personalized = personalizeStudentMessage(templateText, studentName, guardianName, centreName);
+
+            UUID outboxId = enqueueStudentWhatsApp(new EnqueueWhatsAppCommand(
+                    tenantId,
+                    studentId,
+                    EVENT_MANUAL_STUDENT_MESSAGE,
+                    EVENT_MANUAL_STUDENT_MESSAGE,
+                    "MANUAL_STUDENT_MESSAGE_V1",
+                    "Direct Student Parent Message",
+                    "{{1}}",
+                    List.of(personalized),
+                    "STUDENT_DIRECT",
+                    studentId
+            ));
+            outboxIds.add(outboxId);
+        }
+
+        auditRecorder.record(
+                tenantId,
+                ctx.userId(),
+                "MANUAL_WHATSAPP_MESSAGES_QUEUED",
+                "NOTIFICATION",
+                tenantId.toString(),
+                null,
+                Map.of("studentCount", uniqueIds.size())
+        );
+        return outboxIds;
+    }
+
+    private String resolvePreferredGuardianDisplayName(UUID tenantId, UUID studentId) {
+        List<GuardianService.GuardianMessagingTarget> targets =
+                guardianService.findMessagingTargetsForStudent(tenantId, studentId);
+        if (targets.isEmpty()) {
+            return "Parent";
+        }
+        for (GuardianService.GuardianMessagingTarget t : targets) {
+            if (t.status() == GuardianStatus.ACTIVE
+                    && t.receivesNotifications()
+                    && t.whatsappEnabled()
+                    && t.consentStatus() == GuardianConsentStatus.OPTED_IN) {
+                return t.fullName();
+            }
+        }
+        return targets.getFirst().fullName();
+    }
+
+    private static String personalizeStudentMessage(
+            String template,
+            String studentName,
+            String guardianName,
+            String centreName
+    ) {
+        return template
+                .replace("{{student}}", studentName)
+                .replace("{{STUDENT}}", studentName)
+                .replace("{{guardian}}", guardianName)
+                .replace("{{GUARDIAN}}", guardianName)
+                .replace("{{centre}}", centreName)
+                .replace("{{CENTRE}}", centreName);
     }
 
     private NotificationTemplate ensureApprovedSystemTemplate(

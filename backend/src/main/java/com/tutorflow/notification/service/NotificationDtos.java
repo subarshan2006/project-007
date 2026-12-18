@@ -10,6 +10,7 @@ import com.tutorflow.notification.domain.NotificationAttempt;
 import com.tutorflow.notification.domain.NotificationStatus;
 import com.tutorflow.notification.domain.NotificationTemplate;
 import com.tutorflow.notification.domain.TemplateApprovalStatus;
+import com.tutorflow.notification.domain.WhatsAppConnectionStatus;
 
 /**
  * Canonical Sprint 6 DTOs for notification templates, delivery status tracking, retry attempts, and webhook ingestion.
@@ -187,6 +188,37 @@ public final class NotificationDtos {
             int totalStatusUpdates,
             int appliedUpdates,
             int duplicateSkipped
+    ) {
+    }
+
+    public record WhatsAppSessionDto(
+            WhatsAppConnectionStatus status,
+            String phoneNumber,
+            String displayName,
+            String qrCodeDataUrl,
+            String lastError,
+            boolean bridgeEnabled,
+            boolean bridgeAvailable,
+            String deliveryMode,
+            Instant connectedAt,
+            Instant updatedAt
+    ) {
+    }
+
+    public record WhatsAppTestSendResponse(
+            boolean sent,
+            String recipientPhone,
+            String providerMessageId,
+            String errorCode,
+            String errorMessage
+    ) {
+    }
+
+    public record QueueStudentMessagesSummary(
+            int requestedCount,
+            int queuedCount,
+            int failedCount,
+            int cancelledCount
     ) {
     }
 }

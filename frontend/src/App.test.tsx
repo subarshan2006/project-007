@@ -1361,6 +1361,86 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
           text: async () => JSON.stringify(buildTemplates()),
         } as Response;
       }
+      if (url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [
+                {
+                  id: 'stud-1',
+                  fullName: 'Aarav Nair',
+                  admissionNumber: 'ADM-1',
+                  grade: 'Grade 10',
+                  subjects: ['Physics'],
+                  joiningDate: '2026-12-01',
+                  status: 'ACTIVE',
+                  createdAt: '2026-12-01T00:00:00Z',
+                  updatedAt: '2026-12-01T00:00:00Z',
+                  guardians: [
+                    {
+                      guardianId: 'g-1',
+                      fullName: 'Priya Nair',
+                      relationship: 'MOTHER',
+                      primaryPhone: '+919811100001',
+                      whatsappEnabled: true,
+                      whatsappNumber: '+919811100001',
+                      consentStatus: 'OPTED_IN',
+                      primaryContact: true,
+                      receivesNotifications: true,
+                      totalLinkedStudents: 1,
+                    },
+                  ],
+                },
+                {
+                  id: 'stud-2',
+                  fullName: 'Superson',
+                  admissionNumber: 'ADM-2',
+                  grade: 'Grade 10',
+                  subjects: ['Physics'],
+                  joiningDate: '2026-12-01',
+                  status: 'ACTIVE',
+                  createdAt: '2026-12-01T00:00:00Z',
+                  updatedAt: '2026-12-01T00:00:00Z',
+                  guardians: [
+                    {
+                      guardianId: 'g-2',
+                      fullName: 'SUBARSHAN',
+                      relationship: 'FATHER',
+                      primaryPhone: '8610669887',
+                      whatsappEnabled: true,
+                      whatsappNumber: '8610669887',
+                      consentStatus: 'OPTED_IN',
+                      primaryContact: true,
+                      receivesNotifications: true,
+                      totalLinkedStudents: 1,
+                    },
+                  ],
+                },
+              ],
+              page: 0,
+              size: 100,
+              totalElements: 2,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/queue-students') && method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              requestedCount: 2,
+              queuedCount: 2,
+              failedCount: 0,
+              cancelledCount: 0,
+            }),
+        } as Response;
+      }
       if (url.endsWith('/api/v1/notifications/dispatch-now') && method === 'POST') {
         whatsappEnabled = true;
         notifStatus = 'DELIVERED';
@@ -1389,6 +1469,35 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
           ok: true,
           status: 200,
           text: async () => JSON.stringify(buildNotificationList().items[0]),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/whatsapp/status')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'DISCONNECTED',
+              bridgeEnabled: true,
+              bridgeAvailable: true,
+              deliveryMode: 'SANDBOX',
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [],
+              page: 0,
+              size: 100,
+              totalElements: 0,
+              totalPages: 0,
+              hasNext: false,
+              hasPrevious: false,
+            }),
         } as Response;
       }
       if (url.includes('/api/v1/notifications?')) {
@@ -1431,6 +1540,287 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Process Queue Now/i }));
     await waitFor(() => {
       expect(screen.getByText(/Queue processed: 1 outbox event\(s\), 1 sent/i)).toBeInTheDocument();
+    });
+  });
+
+  it('connects WhatsApp number via QR, sends test message, enables automation, and dispatches queue', async () => {
+    window.localStorage.setItem('tutorflow.auth.session.v1', JSON.stringify(MOCK_SESSION));
+
+    let qrStatus: 'DISCONNECTED' | 'QR_READY' | 'CONNECTED' = 'DISCONNECTED';
+    let whatsappEnabled = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              user: MOCK_SESSION.user,
+              centre: { ...MOCK_CENTRE, whatsappEnabled },
+              sessionId: MOCK_SESSION.sessionId,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/dashboard/admin')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(MOCK_ADMIN_DASHBOARD),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/centre') && method === 'PATCH') {
+        whatsappEnabled = true;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ...MOCK_CENTRE, whatsappEnabled: true }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/whatsapp/connect') && method === 'POST') {
+        qrStatus = 'QR_READY';
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'QR_READY',
+              qrCodeDataUrl: 'data:image/png;base64,FAKEQR',
+              bridgeEnabled: true,
+              bridgeAvailable: true,
+              deliveryMode: 'SANDBOX',
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/whatsapp/status')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: qrStatus,
+              phoneNumber: qrStatus === 'CONNECTED' ? '+919876500001' : null,
+              displayName: qrStatus === 'CONNECTED' ? 'Beacon Academy' : null,
+              qrCodeDataUrl: qrStatus === 'QR_READY' ? 'data:image/png;base64,FAKEQR' : null,
+              bridgeEnabled: true,
+              bridgeAvailable: true,
+              deliveryMode: 'SANDBOX',
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/whatsapp/test-send') && method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sent: true,
+              recipientPhone: '+919876543210',
+              providerMessageId: 'waqr.ui.1',
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/whatsapp/disconnect') && method === 'POST') {
+        qrStatus = 'DISCONNECTED';
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              status: 'DISCONNECTED',
+              bridgeEnabled: true,
+              bridgeAvailable: true,
+              deliveryMode: 'SANDBOX',
+            }),
+        } as Response;
+      }
+      if (url.includes('/api/v1/students?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              items: [
+                {
+                  id: 'stud-1',
+                  fullName: 'Aarav Nair',
+                  admissionNumber: 'ADM-1',
+                  grade: 'Grade 10',
+                  subjects: ['Physics'],
+                  joiningDate: '2026-12-01',
+                  status: 'ACTIVE',
+                  createdAt: '2026-12-01T00:00:00Z',
+                  updatedAt: '2026-12-01T00:00:00Z',
+                  guardians: [
+                    {
+                      guardianId: 'g-1',
+                      fullName: 'Priya Nair',
+                      relationship: 'MOTHER',
+                      primaryPhone: '+919811100001',
+                      whatsappEnabled: true,
+                      whatsappNumber: '+919811100001',
+                      consentStatus: 'OPTED_IN',
+                      primaryContact: true,
+                      receivesNotifications: true,
+                      totalLinkedStudents: 1,
+                    },
+                  ],
+                },
+                {
+                  id: 'stud-2',
+                  fullName: 'Superson',
+                  admissionNumber: 'ADM-2',
+                  grade: 'Grade 10',
+                  subjects: ['Physics'],
+                  joiningDate: '2026-12-01',
+                  status: 'ACTIVE',
+                  createdAt: '2026-12-01T00:00:00Z',
+                  updatedAt: '2026-12-01T00:00:00Z',
+                  guardians: [
+                    {
+                      guardianId: 'g-2',
+                      fullName: 'SUBARSHAN',
+                      relationship: 'FATHER',
+                      primaryPhone: '8610669887',
+                      whatsappEnabled: true,
+                      whatsappNumber: '8610669887',
+                      consentStatus: 'OPTED_IN',
+                      primaryContact: true,
+                      receivesNotifications: true,
+                      totalLinkedStudents: 1,
+                    },
+                  ],
+                },
+              ],
+              page: 0,
+              size: 100,
+              totalElements: 2,
+              totalPages: 1,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/queue-students') && method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              requestedCount: 2,
+              queuedCount: 2,
+              failedCount: 0,
+              cancelledCount: 0,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/dispatch-now') && method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              outboxEventsProcessed: 1,
+              notificationsCreated: 1,
+              deliveriesAttempted: 1,
+              sentCount: 1,
+              failedCount: 0,
+              scheduledRetryCount: 0,
+              cancelledCount: 0,
+            }),
+        } as Response;
+      }
+      if (url.endsWith('/api/v1/notifications/templates')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify([]),
+        } as Response;
+      }
+      if (url.includes('/api/v1/notifications?')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              whatsappEnabled,
+              counts: { pending: 0, queued: 0, sent: 1, delivered: 0, read: 0, failed: 0, cancelled: 0 },
+              items: [],
+              page: 0,
+              size: 15,
+              totalElements: 0,
+              totalPages: 0,
+              hasNext: false,
+              hasPrevious: false,
+            }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch URL in QR test: ${url}`);
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/WhatsApp Number Connection \(QR\)/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Connect WhatsApp \(QR\)/i })).toBeInTheDocument();
+    });
+
+    // Click Connect WhatsApp (QR) -> renders QR code image
+    fireEvent.click(screen.getByRole('button', { name: /Connect WhatsApp \(QR\)/i }));
+    await waitFor(() => {
+      expect(screen.getByAltText('WhatsApp QR Code')).toBeInTheDocument();
+    });
+
+    // Simulate scan completing on bridge and user refreshing status
+    qrStatus = 'CONNECTED';
+    fireEvent.click(screen.getByRole('button', { name: /^Refresh$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('+919876500001')).toBeInTheDocument();
+      expect(screen.getByLabelText(/Test Recipient Phone/i)).toBeInTheDocument();
+    });
+
+    // Enable automation in one click
+    fireEvent.click(screen.getByRole('button', { name: /Enable Automation/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/WhatsApp automation enabled for this centre/i)).toBeInTheDocument();
+    });
+
+    // Send a direct test WhatsApp message
+    fireEvent.change(screen.getByLabelText(/Test Recipient Phone/i), {
+      target: { value: '+919876543210' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Send Test/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Test WhatsApp message sent to \+919876543210/i)).toBeInTheDocument();
+    });
+
+    // Queue separate messages for each ready student
+    fireEvent.click(screen.getByRole('button', { name: /Select All Ready/i }));
+    fireEvent.click(screen.getByRole('button', { name: /1\. Add to Queue \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Queued 2 separate message\(s\) for 2 student\(s\)/i)).toBeInTheDocument();
+    });
+
+    // Process WhatsApp queue
+    fireEvent.click(screen.getByRole('button', { name: /Process Queue Now/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Queue processed: 1 outbox event\(s\), 1 sent/i)).toBeInTheDocument();
+    });
+
+    // Disconnect QR session
+    fireEvent.click(screen.getByRole('button', { name: /^Disconnect$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/WhatsApp QR number disconnected/i)).toBeInTheDocument();
     });
   });
 
