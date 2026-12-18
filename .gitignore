@@ -28,6 +28,8 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/coverage/
+whatsapp-bridge/node_modules/
+whatsapp-bridge/sessions/
 *.tsbuildinfo
 npm-debug.log*
 
