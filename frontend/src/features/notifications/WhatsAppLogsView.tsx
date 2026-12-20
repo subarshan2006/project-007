@@ -88,7 +88,22 @@ const EVENT_TYPE_OPTIONS: Array<{ label: string; value: string; placeholderHint:
     placeholderHint: '{{1}} student, {{2}} batch, {{3}} date, {{4}} centre',
   },
   {
-    label: 'Fee Reminder',
+    label: 'Fee Reminder (2 Days Early)',
+    value: 'FEE_REMINDER_UPCOMING',
+    placeholderHint: '{{1}} student, {{2}} invoice, {{3}} currency, {{4}} amount, {{5}} dueDate, {{6}} centre',
+  },
+  {
+    label: 'Fee Paying Day Reminder',
+    value: 'FEE_REMINDER_DUE_DATE',
+    placeholderHint: '{{1}} student, {{2}} invoice, {{3}} currency, {{4}} amount, {{5}} dueDate, {{6}} centre',
+  },
+  {
+    label: 'Fee Overdue Notice',
+    value: 'FEE_REMINDER_OVERDUE',
+    placeholderHint: '{{1}} student, {{2}} invoice, {{3}} currency, {{4}} amount, {{5}} dueDate, {{6}} centre',
+  },
+  {
+    label: 'Fee Reminder (Legacy / Fallback)',
     value: 'FEE_REMINDER',
     placeholderHint: '{{1}} student, {{2}} invoice, {{3}} currency, {{4}} amount, {{5}} dueDate, {{6}} centre',
   },
@@ -121,6 +136,11 @@ const EVENT_TYPE_OPTIONS: Array<{ label: string; value: string; placeholderHint:
     label: 'Direct Student Message',
     value: 'MANUAL_STUDENT_MESSAGE',
     placeholderHint: '{{1}} personalized message',
+  },
+  {
+    label: 'End-of-Session Update',
+    value: 'SESSION_UPDATE',
+    placeholderHint: '{{1}} student, {{2}} batch, {{3}} date, {{4}} topics, {{5}} session covered, {{6}} homework, {{7}} centre',
   },
 ];
 

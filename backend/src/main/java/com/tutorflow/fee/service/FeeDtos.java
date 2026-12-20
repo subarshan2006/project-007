@@ -373,4 +373,12 @@ public final class FeeDtos {
             String overdueAmount
     ) {
     }
+
+    public record BulkMarkPaidSummary(
+            int markedCount,
+            int skippedCount,
+            BigDecimal totalCollected,
+            List<PaymentDto> createdPayments
+    ) {
+    }
 }

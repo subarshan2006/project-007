@@ -55,7 +55,13 @@ public class DevDemoWorkspaceSeeder {
 
     @EventListener(ApplicationReadyEvent.class)
     public void seedDemoWorkspaceOnStartup() {
-        DevDemoAuthService.DemoAccounts accounts = devDemoAuthService.ensureDemoAccountsExist();
+        DevDemoAuthService.DemoAccounts accounts;
+        try {
+            accounts = devDemoAuthService.ensureDemoAccountsExist();
+        } catch (Exception ex) {
+            log.warn("Skipping dev demo workspace seeding on startup: {}", ex.getMessage());
+            return;
+        }
         if (!batchRepository.findByTenantIdOrderByNameAsc(accounts.tenantId()).isEmpty()) {
             return;
         }

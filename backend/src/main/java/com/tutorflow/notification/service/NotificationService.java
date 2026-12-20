@@ -83,13 +83,18 @@ public class NotificationService implements StudentCommunicationTabPort {
     public static final String EVENT_ABSENT_SUPERSEDED = "ATTENDANCE_ABSENT_SUPERSEDED";
     public static final String EVENT_WHATSAPP_NOTIFICATION_REQUESTED = "WHATSAPP_NOTIFICATION_REQUESTED";
     public static final String EVENT_FEE_REMINDER = "FEE_REMINDER";
+    public static final String EVENT_FEE_REMINDER_UPCOMING = "FEE_REMINDER_UPCOMING";
+    public static final String EVENT_FEE_REMINDER_DUE_DATE = "FEE_REMINDER_DUE_DATE";
+    public static final String EVENT_FEE_REMINDER_OVERDUE = "FEE_REMINDER_OVERDUE";
     public static final String EVENT_ACADEMIC_REMARK = "ACADEMIC_REMARK";
     public static final String EVENT_ANNOUNCEMENT = "ANNOUNCEMENT";
     public static final String EVENT_PAYMENT_CONFIRMATION = "PAYMENT_CONFIRMATION";
     public static final String EVENT_TEST_RESULT_PUBLISHED = "TEST_RESULT_PUBLISHED";
     public static final String EVENT_MANUAL_STUDENT_MESSAGE = "MANUAL_STUDENT_MESSAGE";
+    public static final String EVENT_SESSION_UPDATE = "SESSION_UPDATE";
     public static final String DEFAULT_FEE_TEMPLATE_CODE = "FEE_REMINDER_V1";
     private static final String DEFAULT_TEMPLATE_CODE = "ABSENT_ALERT_V1";
+    private static final String LANG_TAMIL = "ta";
     private static final String PROVIDER_NAME = "WHATSAPP_CLOUD_API";
 
     private final NotificationTemplateRepository templateRepository;
@@ -108,6 +113,7 @@ public class NotificationService implements StudentCommunicationTabPort {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final List<NotificationPreDispatchGuard> preDispatchGuards;
+    private final TamilTranslationService tamilTranslationService;
 
     public NotificationService(
             NotificationTemplateRepository templateRepository,
@@ -125,7 +131,8 @@ public class NotificationService implements StudentCommunicationTabPort {
             AuditRecorder auditRecorder,
             ObjectMapper objectMapper,
             Clock clock,
-            List<NotificationPreDispatchGuard> preDispatchGuards
+            List<NotificationPreDispatchGuard> preDispatchGuards,
+            TamilTranslationService tamilTranslationService
     ) {
         this.templateRepository = templateRepository;
         this.notificationRepository = notificationRepository;
@@ -143,6 +150,7 @@ public class NotificationService implements StudentCommunicationTabPort {
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.preDispatchGuards = preDispatchGuards != null ? preDispatchGuards : List.of();
+        this.tamilTranslationService = tamilTranslationService;
     }
 
     // --- Template Management ---
@@ -708,6 +716,9 @@ public class NotificationService implements StudentCommunicationTabPort {
         payload.put("defaultTemplateName", cmd.defaultTemplateName());
         payload.put("defaultBodyTemplate", cmd.defaultBodyTemplate());
         payload.put("params", cmd.params() != null ? cmd.params() : List.of());
+        if (cmd.tamilParams() != null && !cmd.tamilParams().isEmpty()) {
+            payload.put("tamilParams", cmd.tamilParams());
+        }
         if (StringUtils.hasText(cmd.referenceType())) {
             payload.put("referenceType", cmd.referenceType());
         }
@@ -749,18 +760,49 @@ public class NotificationService implements StudentCommunicationTabPort {
                 dueDate != null ? dueDate.toString() : "",
                 centreName
         );
+        String stage = reminderType != null ? reminderType.trim().toUpperCase(Locale.ROOT) : "UPCOMING";
+        String stageEventType = EVENT_FEE_REMINDER + "_" + stage;
+        FeeReminderStageSpec spec = resolveFeeReminderSpec(stage);
         return enqueueStudentWhatsApp(new EnqueueWhatsAppCommand(
                 tenantId,
                 studentId,
-                EVENT_FEE_REMINDER + "_" + reminderType,
-                EVENT_FEE_REMINDER,
-                DEFAULT_FEE_TEMPLATE_CODE,
-                "Fee Due & Overdue Reminder",
-                "Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}}).",
+                stageEventType,
+                stageEventType,
+                spec.templateCode(),
+                spec.templateName(),
+                spec.defaultEnglishBody(),
                 params,
                 "FEE_INVOICE",
                 invoiceId
         ));
+    }
+
+    private static FeeReminderStageSpec resolveFeeReminderSpec(String stage) {
+        return switch (stage) {
+            case "UPCOMING" -> new FeeReminderStageSpec(
+                    "FEE_REMINDER_UPCOMING_V1",
+                    "Fee Upcoming Reminder (2 Days Early)",
+                    "Hello, Reminder for {{1}}: Monthly fee invoice {{2}} of {{3}} {{4}} is due in 2 days on {{5}} ({{6}})."
+            );
+            case "DUE_DATE" -> new FeeReminderStageSpec(
+                    "FEE_REMINDER_DUE_DATE_V1",
+                    "Fee Paying Day Reminder",
+                    "Hello, Fee Paying Day for {{1}}: Today ({{5}}) is the due date for invoice {{2}} of {{3}} {{4}}. Please pay today ({{6}})."
+            );
+            case "OVERDUE" -> new FeeReminderStageSpec(
+                    "FEE_REMINDER_OVERDUE_V1",
+                    "Fee Overdue Notice",
+                    "Hello, Overdue Fee Notice for {{1}}: Invoice {{2}} of {{3}} {{4}} was due on {{5}} and is now overdue. Please pay at the earliest ({{6}})."
+            );
+            default -> new FeeReminderStageSpec(
+                    DEFAULT_FEE_TEMPLATE_CODE,
+                    "Fee Due & Overdue Reminder",
+                    "Hello, Fee Reminder for {{1}}: Invoice {{2}} for {{3}} {{4}} is due on {{5}} ({{6}})."
+            );
+        };
+    }
+
+    private record FeeReminderStageSpec(String templateCode, String templateName, String defaultEnglishBody) {
     }
 
     @Transactional
@@ -873,10 +915,22 @@ public class NotificationService implements StudentCommunicationTabPort {
             String name,
             String bodyTemplate
     ) {
+        return ensureApprovedSystemTemplate(tenantId, eventType, code, name, bodyTemplate, "en");
+    }
+
+    private NotificationTemplate ensureApprovedSystemTemplate(
+            UUID tenantId,
+            String eventType,
+            String code,
+            String name,
+            String bodyTemplate,
+            String languageCode
+    ) {
+        String lang = StringUtils.hasText(languageCode) ? languageCode.trim().toLowerCase(Locale.ROOT) : "en";
         String family = resolveTemplateFamily(eventType);
         Optional<NotificationTemplate> existingByEvent = templateRepository
                 .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
-                        tenantId, eventType, "en"
+                        tenantId, eventType, lang
                 );
         if (existingByEvent.isPresent()) {
             return existingByEvent.get();
@@ -884,14 +938,14 @@ public class NotificationService implements StudentCommunicationTabPort {
         if (!family.equals(eventType)) {
             Optional<NotificationTemplate> existingByFamily = templateRepository
                     .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
-                            tenantId, family, "en"
+                            tenantId, family, lang
                     );
             if (existingByFamily.isPresent()) {
                 return existingByFamily.get();
             }
         }
         Optional<NotificationTemplate> existingByCode = templateRepository
-                .findByTenantIdAndCodeIgnoreCaseAndLanguageCode(tenantId, code, "en");
+                .findByTenantIdAndCodeIgnoreCaseAndLanguageCode(tenantId, code, lang);
         if (existingByCode.isPresent()) {
             return existingByCode.get();
         }
@@ -901,15 +955,15 @@ public class NotificationService implements StudentCommunicationTabPort {
         t.setCode(code);
         t.setName(name);
         t.setProviderTemplateName("tutorflow_" + code.toLowerCase(Locale.ROOT));
-        t.setLanguageCode("en");
-        t.setEventType(family);
+        t.setLanguageCode(lang);
+        t.setEventType(eventType);
         t.setBodyTemplate(bodyTemplate);
         t.setApprovalStatus(TemplateApprovalStatus.APPROVED);
         t.setActive(true);
         try {
             return templateRepository.saveAndFlush(t);
         } catch (DataIntegrityViolationException ex) {
-            return templateRepository.findByTenantIdAndCodeIgnoreCaseAndLanguageCode(tenantId, code, "en")
+            return templateRepository.findByTenantIdAndCodeIgnoreCaseAndLanguageCode(tenantId, code, lang)
                     .orElseThrow(() -> ex);
         }
     }
@@ -933,9 +987,25 @@ public class NotificationService implements StudentCommunicationTabPort {
             String defaultTemplateName,
             String defaultBodyTemplate,
             List<String> params,
+            List<String> tamilParams,
             String referenceType,
             UUID referenceId
     ) {
+        public EnqueueWhatsAppCommand(
+                UUID tenantId,
+                UUID studentId,
+                String eventType,
+                String templateEventType,
+                String defaultTemplateCode,
+                String defaultTemplateName,
+                String defaultBodyTemplate,
+                List<String> params,
+                String referenceType,
+                UUID referenceId
+        ) {
+            this(tenantId, studentId, eventType, templateEventType, defaultTemplateCode,
+                    defaultTemplateName, defaultBodyTemplate, params, null, referenceType, referenceId);
+        }
     }
 
     // --- Private Helpers ---
@@ -1049,6 +1119,7 @@ public class NotificationService implements StudentCommunicationTabPort {
         String referenceType = payload.get("referenceType") != null ? payload.get("referenceType").toString() : null;
         UUID referenceId = parseUuid(payload.get("referenceId"));
         List<String> params = extractStringList(payload.get("params"));
+        List<String> tamilParams = extractStringList(payload.get("tamilParams"));
 
         if (studentId == null) {
             return new OutboxConsumeOutcome(0, 0);
@@ -1121,14 +1192,60 @@ public class NotificationService implements StudentCommunicationTabPort {
         }
 
         NotificationTemplate template = templateRes.template();
-        String rendered = renderBody(template.getBodyTemplate(), params);
+        List<String> effectiveParams = resolveLocalizedParams(
+                template.getLanguageCode(), templateEventType, eventType, params, tamilParams
+        );
+        String rendered = renderBody(template.getBodyTemplate(), effectiveParams);
         int created = saveDeduplicatedGuardianNotification(
                 event, tenantId, template.getId(), studentId, guardianRes.guardianId(), eventType,
                 null, null, referenceType, referenceId,
                 guardianRes.phone(), template.getProviderTemplateName(), template.getLanguageCode(),
-                params, rendered, NotificationStatus.QUEUED, null, null
+                effectiveParams, rendered, NotificationStatus.QUEUED, null, null
         );
         return new OutboxConsumeOutcome(created, 0);
+    }
+
+    private List<String> resolveLocalizedParams(
+            String languageCode,
+            String templateEventType,
+            String eventType,
+            List<String> params,
+            List<String> tamilParams
+    ) {
+        if (!LANG_TAMIL.equalsIgnoreCase(languageCode)) {
+            return params;
+        }
+        if (tamilParams != null && !tamilParams.isEmpty()) {
+            return tamilParams;
+        }
+        if (tamilTranslationService == null || params == null || params.isEmpty()) {
+            return params;
+        }
+        String family = StringUtils.hasText(templateEventType) ? templateEventType : resolveTemplateFamily(eventType);
+        List<String> out = new ArrayList<>(params);
+        switch (family) {
+            case EVENT_MANUAL_STUDENT_MESSAGE -> out.set(0, tamilTranslationService.translateToTamil(out.get(0)));
+            case EVENT_ANNOUNCEMENT -> {
+                if (out.size() > 1) out.set(1, tamilTranslationService.translateToTamil(out.get(1)));
+                if (out.size() > 2) out.set(2, tamilTranslationService.translateToTamil(out.get(2)));
+            }
+            case EVENT_ACADEMIC_REMARK -> {
+                if (out.size() > 2) out.set(2, tamilTranslationService.translateToTamil(out.get(2)));
+            }
+            case "SCHEDULE_REMINDER" -> {
+                if (out.size() > 1) out.set(1, tamilTranslationService.translateToTamil(out.get(1)));
+            }
+            case EVENT_SESSION_UPDATE -> {
+                if (out.size() > 3) out.set(3, tamilTranslationService.translateToTamil(out.get(3)));
+                if (out.size() > 4) out.set(4, tamilTranslationService.translateToTamil(out.get(4)));
+                if (out.size() > 5 && StringUtils.hasText(out.get(5))) {
+                    out.set(5, " வீட்டுப்பாடம்: " + tamilTranslationService.translateToTamil(out.get(5).replaceFirst("^\\s*Homework:\\s*", "")));
+                }
+            }
+            default -> {
+            }
+        }
+        return out;
     }
 
     private int handleAbsentSupersededOutbox(UUID tenantId, Map<String, Object> payload) {
@@ -1325,7 +1442,11 @@ public class NotificationService implements StudentCommunicationTabPort {
 
     private ResolvedTemplateResult resolveApprovedTemplate(UUID tenantId, String eventType, String lang) {
         ensureDefaultAbsentTemplateIfEmpty(tenantId);
-        return resolveApprovedTemplateForEventType(tenantId, eventType, lang);
+        String targetLang = StringUtils.hasText(lang) ? lang.trim().toLowerCase(Locale.ROOT) : "en";
+        if (LANG_TAMIL.equals(targetLang) && EVENT_ABSENT_FINALIZED.equals(eventType)) {
+            ensureTamilAbsentTemplateIfMissing(tenantId);
+        }
+        return resolveApprovedTemplateForEventType(tenantId, eventType, targetLang);
     }
 
     private ResolvedTemplateResult resolveApprovedTemplateForRetry(UUID tenantId, String eventType, String lang) {
@@ -1352,31 +1473,129 @@ public class NotificationService implements StudentCommunicationTabPort {
             String defaultBodyTemplate,
             String lang
     ) {
-        ResolvedTemplateResult exact = resolveApprovedTemplateForEventType(tenantId, eventType, lang);
-        if (exact.approved() || exact.template() != null) {
-            return exact;
-        }
+        String targetLang = StringUtils.hasText(lang) ? lang.trim().toLowerCase(Locale.ROOT) : "en";
         String family = StringUtils.hasText(templateEventType) ? templateEventType : resolveTemplateFamily(eventType);
+
+        Optional<ResolvedTemplateResult> exactLangMatch = findExactLanguageTemplate(tenantId, eventType, targetLang);
+        if (exactLangMatch.isPresent()) {
+            return exactLangMatch.get();
+        }
         if (!family.equals(eventType)) {
-            ResolvedTemplateResult familyRes = resolveApprovedTemplateForEventType(tenantId, family, lang);
-            if (familyRes.approved() || familyRes.template() != null) {
-                return familyRes;
+            Optional<ResolvedTemplateResult> familyLangMatch = findExactLanguageTemplate(tenantId, family, targetLang);
+            if (familyLangMatch.isPresent()) {
+                return familyLangMatch.get();
             }
         }
+
+        if (LANG_TAMIL.equals(targetLang)) {
+            String tamilBody = resolveDefaultTamilBody(family, eventType, defaultBodyTemplate);
+            if (StringUtils.hasText(defaultTemplateCode) && StringUtils.hasText(tamilBody)) {
+                ensureApprovedSystemTemplate(
+                        tenantId,
+                        family,
+                        defaultTemplateCode,
+                        (StringUtils.hasText(defaultTemplateName) ? defaultTemplateName : defaultTemplateCode) + " (Tamil)",
+                        tamilBody,
+                        LANG_TAMIL
+                );
+                Optional<ResolvedTemplateResult> afterTamilSeed = findExactLanguageTemplate(tenantId, family, LANG_TAMIL);
+                if (afterTamilSeed.isPresent()) {
+                    return afterTamilSeed.get();
+                }
+            }
+        }
+
         if (StringUtils.hasText(defaultTemplateCode) && StringUtils.hasText(defaultBodyTemplate)) {
             ensureApprovedSystemTemplate(
                     tenantId,
                     family,
                     defaultTemplateCode,
                     StringUtils.hasText(defaultTemplateName) ? defaultTemplateName : defaultTemplateCode,
-                    defaultBodyTemplate
+                    defaultBodyTemplate,
+                    "en"
             );
-            ResolvedTemplateResult afterSeed = resolveApprovedTemplateForEventType(tenantId, family, lang);
-            if (afterSeed.approved() || afterSeed.template() != null) {
-                return afterSeed;
+            Optional<ResolvedTemplateResult> afterEnglishSeed = findExactLanguageTemplate(tenantId, family, targetLang);
+            if (afterEnglishSeed.isPresent()) {
+                return afterEnglishSeed.get();
             }
         }
-        return exact;
+
+        ResolvedTemplateResult fallback = resolveApprovedTemplateForEventType(tenantId, eventType, targetLang);
+        if (fallback.approved() || fallback.template() != null) {
+            return fallback;
+        }
+        if (!family.equals(eventType)) {
+            return resolveApprovedTemplateForEventType(tenantId, family, targetLang);
+        }
+        return fallback;
+    }
+
+    private Optional<ResolvedTemplateResult> findExactLanguageTemplate(UUID tenantId, String eventType, String lang) {
+        Optional<NotificationTemplate> langMatch = templateRepository
+                .findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
+                        tenantId, eventType, lang
+                );
+        if (langMatch.isEmpty()) {
+            return Optional.empty();
+        }
+        NotificationTemplate t = langMatch.get();
+        if (t.getApprovalStatus() == TemplateApprovalStatus.APPROVED) {
+            return Optional.of(new ResolvedTemplateResult(true, t, null));
+        }
+        return Optional.of(new ResolvedTemplateResult(
+                false, t,
+                "WhatsApp template '" + t.getCode() + "' is " + t.getApprovalStatus() + " (not APPROVED)."
+        ));
+    }
+
+    private static String resolveDefaultTamilBody(String family, String eventType, String fallbackEnglish) {
+        String key = StringUtils.hasText(family) ? family : eventType;
+        return switch (key) {
+            case EVENT_FEE_REMINDER_UPCOMING ->
+                    "வணக்கம், {{1}} மாணவரின் கட்டண நினைவூட்டல்: ரசீது {{2}}, தொகை {{3}} {{4}} செலுத்த வேண்டிய கடைசி தேதி {{5}} (இன்னும் 2 நாட்கள் உள்ளன) — {{6}}.";
+            case EVENT_FEE_REMINDER_DUE_DATE ->
+                    "வணக்கம், {{1}} மாணவரின் கட்டணம் செலுத்தும் நாள்: ரசீது {{2}}, தொகை {{3}} {{4}} செலுத்த வேண்டிய கடைசி தேதி இன்று ({{5}}). தயவுசெய்து இன்று கட்டணத்தைச் செலுத்தவும் — {{6}}.";
+            case EVENT_FEE_REMINDER_OVERDUE ->
+                    "வணக்கம், {{1}} மாணவரின் கட்டணம் தாமத அறிவிப்பு: ரசீது {{2}}, தொகை {{3}} {{4}} செலுத்த வேண்டிய தேதி {{5}} கடந்துவிட்டது. தயவுசெய்து விரைவில் கட்டணத்தைச் செலுத்தவும் — {{6}}.";
+            case EVENT_FEE_REMINDER ->
+                    "வணக்கம், {{1}} மாணவரின் கட்டண நினைவூட்டல்: ரசீது {{2}}, தொகை {{3}} {{4}} செலுத்த வேண்டிய தேதி {{5}} ({{6}}).";
+            case EVENT_PAYMENT_CONFIRMATION ->
+                    "வணக்கம், {{3}} மாணவரின் கட்டணம் {{1}} {{2}} பெறப்பட்டது (ரசீது {{4}}). மீதித் தொகை: {{5}} {{6}} ({{7}}).";
+            case EVENT_ABSENT_FINALIZED ->
+                    "வணக்கம், {{1}} மாணவர் {{3}} அன்று {{2}} வகுப்பிற்கு வரவில்லை ({{4}}).";
+            case EVENT_TEST_RESULT_PUBLISHED ->
+                    "வணக்கம், {{1}} மாணவர் {{6}} - {{7}} தேர்வில் {{2}}/{{3}} ({{4}}%, தரம் {{5}}) மதிப்பெண் பெற்றுள்ளார் ({{8}}).";
+            case EVENT_ACADEMIC_REMARK ->
+                    "வணக்கம், {{1}} மாணவரின் கல்வி அறிக்கை ({{2}}): {{3}}";
+            case EVENT_ANNOUNCEMENT ->
+                    "{{1}} அறிவிப்பு ({{2}}): {{3}}";
+            case "SCHEDULE_REMINDER" ->
+                    "{{1}} நினைவூட்டல்: {{2}}";
+            case EVENT_MANUAL_STUDENT_MESSAGE ->
+                    "{{1}}";
+            case EVENT_SESSION_UPDATE ->
+                    "வணக்கம், {{1}} மாணவரின் இன்றைய வகுப்பு விவரம் ({{2}} - {{3}}): தலைப்புகள்: {{4}}. நடத்தப்பட்ட பாடம்: {{5}}.{{6}} ({{7}})";
+            default -> fallbackEnglish;
+        };
+    }
+
+    private void ensureTamilAbsentTemplateIfMissing(UUID tenantId) {
+        if (templateRepository.findFirstByTenantIdAndEventTypeAndLanguageCodeAndActiveTrueOrderByUpdatedAtDesc(
+                tenantId, EVENT_ABSENT_FINALIZED, LANG_TAMIL).isPresent()) {
+            return;
+        }
+        if (templateRepository.existsByTenantIdAndCodeIgnoreCaseAndLanguageCode(
+                tenantId, DEFAULT_TEMPLATE_CODE, LANG_TAMIL)) {
+            return;
+        }
+        ensureApprovedSystemTemplate(
+                tenantId,
+                EVENT_ABSENT_FINALIZED,
+                DEFAULT_TEMPLATE_CODE,
+                "Absent Attendance Alert (Tamil)",
+                resolveDefaultTamilBody(EVENT_ABSENT_FINALIZED, EVENT_ABSENT_FINALIZED, null),
+                LANG_TAMIL
+        );
     }
 
     private ResolvedTemplateResult resolveApprovedTemplateForEventType(UUID tenantId, String eventType, String lang) {
@@ -1437,6 +1656,11 @@ public class NotificationService implements StudentCommunicationTabPort {
     private static String resolveTemplateFamily(String eventType) {
         if (!StringUtils.hasText(eventType)) {
             return EVENT_ABSENT_FINALIZED;
+        }
+        if (EVENT_FEE_REMINDER_UPCOMING.equals(eventType)
+                || EVENT_FEE_REMINDER_DUE_DATE.equals(eventType)
+                || EVENT_FEE_REMINDER_OVERDUE.equals(eventType)) {
+            return eventType;
         }
         if (eventType.startsWith(EVENT_FEE_REMINDER + "_")) {
             return EVENT_FEE_REMINDER;

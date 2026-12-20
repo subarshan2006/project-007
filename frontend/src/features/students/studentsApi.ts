@@ -25,6 +25,7 @@ export interface LinkedGuardianSummary {
   consentStatus: GuardianConsentStatus;
   consentUpdatedAt?: string | null;
   consentSource?: string | null;
+  preferredLanguage: string;
   primaryContact: boolean;
   receivesNotifications: boolean;
   totalLinkedStudents: number;
@@ -41,6 +42,9 @@ export interface StudentDto {
   dateOfBirth?: string | null;
   status: StudentStatus;
   notes?: string | null;
+  monthlyFeeAmount?: number | null;
+  feeDueDay?: number | null;
+  autoGenerateFee: boolean;
   deactivatedAt?: string | null;
   archivedAt?: string | null;
   rejoinedAt?: string | null;
@@ -153,6 +157,9 @@ export interface CreateStudentPayload {
   joiningDate: string;
   dateOfBirth?: string;
   notes?: string;
+  monthlyFeeAmount?: number;
+  feeDueDay?: number;
+  autoGenerateFee?: boolean;
   guardians?: InitialGuardianAttachmentPayload[];
 }
 
@@ -165,6 +172,9 @@ export interface UpdateStudentPayload {
   joiningDate?: string;
   dateOfBirth?: string;
   notes?: string;
+  monthlyFeeAmount?: number;
+  feeDueDay?: number;
+  autoGenerateFee?: boolean;
 }
 
 export function fetchStudents(params: {

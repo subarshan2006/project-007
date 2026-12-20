@@ -5,6 +5,7 @@ import {
   UserCog,
   CalendarDays,
   CheckSquare,
+  ClipboardList,
   MessageSquare,
   Wallet,
   BarChart3,
@@ -22,6 +23,7 @@ export type NavSectionId =
   | 'students'
   | 'batches'
   | 'attendance'
+  | 'session-updates'
   | 'whatsapp'
   | 'fees'
   | 'reports'
@@ -48,6 +50,13 @@ export const ADMIN_NAV: NavItem[] = [
   { id: 'students', label: 'Students & Guardians', icon: Users, sprint: 'S2' },
   { id: 'batches', label: 'Batches & Timetable', icon: CalendarDays, sprint: 'S3' },
   { id: 'attendance', label: 'Attendance', icon: CheckSquare, sprint: 'S5' },
+  {
+    id: 'session-updates',
+    label: 'Session Updates',
+    icon: ClipboardList,
+    sprint: 'S15',
+    requiredAnyPermission: ['ACADEMICS_MANAGE', 'ATTENDANCE_MARK', 'BATCH_VIEW_ALL', 'BATCH_VIEW_ASSIGNED'],
+  },
   {
     id: 'whatsapp',
     label: 'WhatsApp Logs',
@@ -102,6 +111,13 @@ export const TUTOR_NAV: NavItem[] = [
     requiredAnyPermission: ['STUDENT_VIEW_ASSIGNED', 'STUDENT_VIEW_ALL', 'STUDENT_REGISTER'],
   },
   { id: 'attendance', label: 'Mark Attendance', icon: CheckSquare, sprint: 'S5' },
+  {
+    id: 'session-updates',
+    label: 'Session Updates',
+    icon: ClipboardList,
+    sprint: 'S15',
+    requiredAnyPermission: ['ACADEMICS_MANAGE', 'ATTENDANCE_MARK', 'BATCH_VIEW_ASSIGNED', 'BATCH_VIEW_ALL'],
+  },
   {
     id: 'fees',
     label: 'Collect Fees',

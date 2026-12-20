@@ -1,5 +1,6 @@
 package com.tutorflow.student.web;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -14,7 +15,10 @@ import com.tutorflow.student.service.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -88,6 +92,9 @@ public class StudentController {
                         request.joiningDate(),
                         request.dateOfBirth(),
                         request.notes(),
+                        request.monthlyFeeAmount(),
+                        request.feeDueDay(),
+                        request.autoGenerateFee(),
                         attachments
                 ),
                 idempotencyKey
@@ -141,7 +148,10 @@ public class StudentController {
                         request.subjects(),
                         request.joiningDate(),
                         request.dateOfBirth(),
-                        request.notes()
+                        request.notes(),
+                        request.monthlyFeeAmount(),
+                        request.feeDueDay(),
+                        request.autoGenerateFee()
                 )
         ));
     }
@@ -279,6 +289,9 @@ public class StudentController {
             @NotNull LocalDate joiningDate,
             LocalDate dateOfBirth,
             @Size(max = 500) String notes,
+            @DecimalMin("0.00") BigDecimal monthlyFeeAmount,
+            @Min(1) @Max(28) Integer feeDueDay,
+            Boolean autoGenerateFee,
             @Valid List<InitialGuardianAttachmentRequest> guardians
     ) {
     }
@@ -291,7 +304,10 @@ public class StudentController {
             List<@Size(max = 80) String> subjects,
             LocalDate joiningDate,
             LocalDate dateOfBirth,
-            @Size(max = 500) String notes
+            @Size(max = 500) String notes,
+            @DecimalMin("0.00") BigDecimal monthlyFeeAmount,
+            @Min(1) @Max(28) Integer feeDueDay,
+            Boolean autoGenerateFee
     ) {
     }
 

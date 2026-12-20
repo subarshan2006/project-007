@@ -1,5 +1,6 @@
 package com.tutorflow.student.domain;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -59,6 +60,15 @@ public class Student extends BaseTenantEntity {
 
     @Column(name = "rejoined_at")
     private Instant rejoinedAt;
+
+    @Column(name = "monthly_fee_amount", precision = 12, scale = 2)
+    private BigDecimal monthlyFeeAmount;
+
+    @Column(name = "fee_due_day")
+    private Integer feeDueDay;
+
+    @Column(name = "auto_generate_fee", nullable = false)
+    private boolean autoGenerateFee = true;
 
     public String getFullName() {
         return fullName;
@@ -154,5 +164,29 @@ public class Student extends BaseTenantEntity {
 
     public void setRejoinedAt(Instant rejoinedAt) {
         this.rejoinedAt = rejoinedAt;
+    }
+
+    public BigDecimal getMonthlyFeeAmount() {
+        return monthlyFeeAmount;
+    }
+
+    public void setMonthlyFeeAmount(BigDecimal monthlyFeeAmount) {
+        this.monthlyFeeAmount = monthlyFeeAmount;
+    }
+
+    public Integer getFeeDueDay() {
+        return feeDueDay;
+    }
+
+    public void setFeeDueDay(Integer feeDueDay) {
+        this.feeDueDay = feeDueDay;
+    }
+
+    public boolean isAutoGenerateFee() {
+        return autoGenerateFee;
+    }
+
+    public void setAutoGenerateFee(boolean autoGenerateFee) {
+        this.autoGenerateFee = autoGenerateFee;
     }
 }

@@ -189,6 +189,13 @@ export interface ReminderRunSummary {
   reminders: FeeReminderDto[];
 }
 
+export interface BulkMarkPaidSummary {
+  markedCount: number;
+  skippedCount: number;
+  totalCollected: number;
+  createdPayments: PaymentDto[];
+}
+
 export function fetchFeeStructures(): Promise<FeeStructureDto[]> {
   return apiFetch<FeeStructureDto[]>('/api/v1/fees/structures');
 }
@@ -255,6 +262,7 @@ export function fetchInvoices(params: {
   status?: InvoiceStatus | '';
   studentId?: string;
   billingMonth?: string;
+  query?: string;
   page?: number;
   size?: number;
 }): Promise<PageResponse<InvoiceDto>> {
@@ -262,9 +270,23 @@ export function fetchInvoices(params: {
   if (params.status) qs.set('status', params.status);
   if (params.studentId) qs.set('studentId', params.studentId);
   if (params.billingMonth?.trim()) qs.set('billingMonth', params.billingMonth.trim());
+  if (params.query?.trim()) qs.set('query', params.query.trim());
   qs.set('page', String(params.page ?? 0));
   qs.set('size', String(params.size ?? 20));
   return apiFetch<PageResponse<InvoiceDto>>(`/api/v1/fees/invoices?${qs.toString()}`);
+}
+
+export function markInvoicesPaid(payload: {
+  invoiceIds: string[];
+  paymentMethod?: PaymentMethod;
+  paymentDate?: string;
+  notes?: string;
+  sendWhatsAppReceipt?: boolean;
+}): Promise<BulkMarkPaidSummary> {
+  return apiFetch<BulkMarkPaidSummary>('/api/v1/fees/invoices/mark-paid', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function applyLateFees(asOfDate?: string): Promise<{ updatedInvoices: number }> {

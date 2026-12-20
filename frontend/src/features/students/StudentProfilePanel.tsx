@@ -85,6 +85,9 @@ export function StudentProfilePanel({
   const [editJoiningDate, setEditJoiningDate] = useState('');
   const [editDob, setEditDob] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editMonthlyFee, setEditMonthlyFee] = useState('');
+  const [editFeeDueDay, setEditFeeDueDay] = useState('5');
+  const [editAutoFee, setEditAutoFee] = useState(true);
 
   // Lifecycle reason
   const [lifecycleReason, setLifecycleReason] = useState('');
@@ -101,6 +104,7 @@ export function StudentProfilePanel({
   const [newGWhatsapp, setNewGWhatsapp] = useState(true);
   const [newGConsent, setNewGConsent] = useState<GuardianConsentStatus>('OPTED_IN');
   const [newGConsentSource, setNewGConsentSource] = useState('ADMISSION_FORM');
+  const [newGLanguage, setNewGLanguage] = useState<'en' | 'ta'>('en');
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -120,6 +124,9 @@ export function StudentProfilePanel({
       setEditJoiningDate(s.joiningDate);
       setEditDob(s.dateOfBirth ?? '');
       setEditNotes(s.notes ?? '');
+      setEditMonthlyFee(s.monthlyFeeAmount != null ? String(s.monthlyFeeAmount) : '');
+      setEditFeeDueDay(s.feeDueDay != null ? String(s.feeDueDay) : '5');
+      setEditAutoFee(s.autoGenerateFee);
     } catch (err) {
       setBanner({
         tone: 'absent',
@@ -150,6 +157,9 @@ export function StudentProfilePanel({
         joiningDate: editJoiningDate,
         dateOfBirth: editDob || undefined,
         notes: editNotes,
+        monthlyFeeAmount: editMonthlyFee.trim() ? Number.parseFloat(editMonthlyFee) : undefined,
+        feeDueDay: editFeeDueDay.trim() ? Number.parseInt(editFeeDueDay, 10) : undefined,
+        autoGenerateFee: editAutoFee,
       });
       setEditingStudent(false);
       setBanner({ tone: 'present', text: 'Student record updated.' });
@@ -203,6 +213,7 @@ export function StudentProfilePanel({
           whatsappEnabled: newGWhatsapp,
           consentStatus: newGConsent,
           consentSource: newGConsentSource,
+          preferredLanguage: newGLanguage,
         });
         targetGuardianId = created.id;
       }
@@ -220,6 +231,7 @@ export function StudentProfilePanel({
       setNewGName('');
       setNewGPhone('');
       setNewGSecondary('');
+      setNewGLanguage('en');
       setBanner({ tone: 'present', text: 'Guardian linked to student.' });
       await loadProfile();
       onChanged();
@@ -260,6 +272,22 @@ export function StudentProfilePanel({
       onChanged();
     } catch (err) {
       setBanner({ tone: 'absent', text: err instanceof Error ? err.message : 'Failed to update consent.' });
+    }
+  };
+
+  const handleToggleLanguage = async (g: LinkedGuardianSummary) => {
+    setBanner(null);
+    const nextLang = g.preferredLanguage === 'ta' ? 'en' : 'ta';
+    try {
+      await updateGuardian(g.guardianId, { preferredLanguage: nextLang });
+      setBanner({
+        tone: 'present',
+        text: `Message language updated to ${nextLang === 'ta' ? 'Tamil (தமிழ்)' : 'English'} for ${g.fullName}.`,
+      });
+      await loadProfile();
+      onChanged();
+    } catch (err) {
+      setBanner({ tone: 'absent', text: err instanceof Error ? err.message : 'Failed to update language.' });
     }
   };
 
@@ -342,6 +370,15 @@ export function StudentProfilePanel({
               Joined: <span className="font-mono">{student.joiningDate}</span>
               {student.dateOfBirth && (
                 <> • DOB: <span className="font-mono">{student.dateOfBirth}</span></>
+              )}
+              {student.monthlyFeeAmount != null && student.monthlyFeeAmount > 0 && (
+                <>
+                  {' '}• Monthly Fee:{' '}
+                  <span className="font-mono font-semibold text-[#166534]">
+                    {student.monthlyFeeAmount.toFixed(2)}
+                  </span>{' '}
+                  (Due Day {student.feeDueDay ?? 10})
+                </>
               )}
             </p>
             {student.subjects.length > 0 && (
@@ -456,6 +493,22 @@ export function StudentProfilePanel({
               <div>
                 <label htmlFor="edit-s-dob" className="block text-xs font-semibold">DOB (optional)</label>
                 <input id="edit-s-dob" type="date" value={editDob} onChange={(e) => setEditDob(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="edit-s-fee" className="block text-xs font-semibold">Monthly Tuition Fee</label>
+              <input id="edit-s-fee" type="number" min="0" step="0.01" value={editMonthlyFee} onChange={(e) => setEditMonthlyFee(e.target.value)} placeholder="1500.00" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 font-mono text-sm" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="edit-s-due-day" className="block text-xs font-semibold">Fee Due Day (1–28)</label>
+                <input id="edit-s-due-day" type="number" min="1" max="28" value={editFeeDueDay} onChange={(e) => setEditFeeDueDay(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 font-mono text-sm" />
+              </div>
+              <div className="flex items-end pb-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                  <input type="checkbox" checked={editAutoFee} onChange={(e) => setEditAutoFee(e.target.checked)} />
+                  Auto Monthly Fee
+                </label>
               </div>
             </div>
             <div className="sm:col-span-2 flex justify-end">
@@ -573,7 +626,7 @@ export function StudentProfilePanel({
                   </div>
 
                   {linkMode === 'new' && (
-                    <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-4">
                       <div>
                         <label htmlFor="new-g-sec" className="block text-xs font-semibold">Secondary Phone</label>
                         <input id="new-g-sec" type="tel" value={newGSecondary} onChange={(e) => setNewGSecondary(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm" />
@@ -584,6 +637,13 @@ export function StudentProfilePanel({
                           <option value="OPTED_IN">OPTED_IN</option>
                           <option value="NOT_ASKED">NOT_ASKED</option>
                           <option value="WITHDRAWN">WITHDRAWN</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="new-g-lang" className="block text-xs font-semibold">Parent Language</label>
+                        <select id="new-g-lang" value={newGLanguage} onChange={(e) => setNewGLanguage(e.target.value as 'en' | 'ta')} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                          <option value="en">English (en)</option>
+                          <option value="ta">Tamil — தமிழ் (ta)</option>
                         </select>
                       </div>
                       <div>
@@ -634,6 +694,9 @@ export function StudentProfilePanel({
                         <StatusBadge tone={g.whatsappEnabled ? 'leave' : 'neutral'}>
                           {g.whatsappEnabled ? 'WhatsApp Active' : 'No WhatsApp'}
                         </StatusBadge>
+                        <StatusBadge tone={g.preferredLanguage === 'ta' ? 'finalized' : 'neutral'}>
+                          {g.preferredLanguage === 'ta' ? 'Language: Tamil (தமிழ்)' : 'Language: English'}
+                        </StatusBadge>
                         <StatusBadge tone={consentTone(g.consentStatus)}>
                           Consent: {g.consentStatus}
                         </StatusBadge>
@@ -646,6 +709,13 @@ export function StudentProfilePanel({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleLanguage(g)}
+                        className="rounded-md border border-[var(--tf-border-input)] px-2.5 py-1 text-xs font-semibold text-[var(--tf-text-primary)]"
+                      >
+                        {g.preferredLanguage === 'ta' ? 'Switch to English' : 'Switch to Tamil'}
+                      </button>
                       {!g.primaryContact && (
                         <button
                           type="button"

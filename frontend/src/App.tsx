@@ -12,6 +12,7 @@ import { FeesWorkspaceView } from './features/fees/FeesWorkspaceView';
 import { WhatsAppLogsView } from './features/notifications/WhatsAppLogsView';
 import { AcademicsWorkspaceView } from './features/academics/AcademicsWorkspaceView';
 import { ReportsWorkspaceView } from './features/reports/ReportsWorkspaceView';
+import { SessionUpdatesWorkspaceView } from './features/sessionUpdates/SessionUpdatesWorkspaceView';
 import { StudentsWorkspaceView } from './features/students/StudentsWorkspaceView';
 import { AuthProvider, useAuth } from './shared/auth/AuthContext';
 import { ModeProvider, useWorkspaceMode } from './shared/theme/ModeContext';
@@ -64,6 +65,7 @@ function WorkspaceContent() {
       {activeSection === 'students' && <StudentsWorkspaceView />}
       {activeSection === 'batches' && <BatchesWorkspaceView />}
       {activeSection === 'attendance' && <AttendanceWorkspaceView initialSessionId={attendanceSessionId} />}
+      {activeSection === 'session-updates' && <SessionUpdatesWorkspaceView />}
       {activeSection === 'whatsapp' && mode === 'admin' && (
         <WhatsAppLogsView onOpenSettings={() => setActiveSection('settings')} />
       )}
@@ -76,6 +78,7 @@ function WorkspaceContent() {
         activeSection !== 'students' &&
         activeSection !== 'batches' &&
         activeSection !== 'attendance' &&
+        activeSection !== 'session-updates' &&
         activeSection !== 'whatsapp' &&
         activeSection !== 'fees' &&
         activeSection !== 'reports' &&

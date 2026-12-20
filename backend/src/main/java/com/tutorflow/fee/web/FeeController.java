@@ -158,10 +158,11 @@ public class FeeController {
             @RequestParam(required = false) InvoiceStatus status,
             @RequestParam(required = false) UUID studentId,
             @RequestParam(required = false) String billingMonth,
+            @RequestParam(required = false) String query,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(billingService.listInvoices(status, studentId, billingMonth, page, size));
+        return ResponseEntity.ok(billingService.listInvoices(status, studentId, billingMonth, query, page, size));
     }
 
     @GetMapping("/invoices/{invoiceId}")
@@ -219,6 +220,23 @@ public class FeeController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    @PostMapping("/invoices/mark-paid")
+    @PreAuthorize("hasAuthority('PAYMENT_RECORD')")
+    @Operation(summary = "Mark one or more unpaid invoices as paid via fee management checkboxes")
+    public ResponseEntity<FeeDtos.BulkMarkPaidSummary> markInvoicesPaid(
+            @Valid @RequestBody BulkMarkPaidRequest req
+    ) {
+        return ResponseEntity.ok(ledgerService.markInvoicesPaid(
+                new PaymentLedgerService.BulkMarkPaidCommand(
+                        req.invoiceIds(),
+                        req.paymentMethod(),
+                        req.paymentDate(),
+                        req.notes(),
+                        req.sendWhatsAppReceipt()
+                )
+        ));
+    }
+
     @PostMapping("/payments/{paymentId}/verify")
     @PreAuthorize("hasAuthority('PAYMENT_ADJUST') or hasAuthority('FEES_MANAGE')")
     @Operation(summary = "Verify or reject a payment pending verification")
@@ -263,7 +281,7 @@ public class FeeController {
     @Operation(summary = "Run fee due/overdue reminder evaluation respecting consent and settled invoices")
     public ResponseEntity<FeeDtos.ReminderRunSummary> runReminders(
             @RequestParam(required = false) LocalDate asOfDate,
-            @RequestParam(defaultValue = "3") int upcomingWindowDays
+            @RequestParam(defaultValue = "2") int upcomingWindowDays
     ) {
         return ResponseEntity.ok(reminderService.runDueReminders(asOfDate, upcomingWindowDays));
     }
@@ -371,5 +389,14 @@ public class FeeController {
     }
 
     public record LateFeeRefreshResponse(int updatedInvoices) {
+    }
+
+    public record BulkMarkPaidRequest(
+            @NotNull @Size(min = 1, max = 100) List<@NotNull UUID> invoiceIds,
+            PaymentMethod paymentMethod,
+            LocalDate paymentDate,
+            @Size(max = 500) String notes,
+            Boolean sendWhatsAppReceipt
+    ) {
     }
 }

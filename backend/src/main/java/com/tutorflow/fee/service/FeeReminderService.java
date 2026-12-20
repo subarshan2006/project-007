@@ -5,9 +5,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -118,6 +120,22 @@ public class FeeReminderService {
                 if (reminderRepository.existsByTenantIdAndInvoiceIdAndReminderTypeAndScheduledDate(
                         tenantId, inv.getId(), stage, asOfDate)) {
                     continue;
+                }
+                if (stage == ReminderStage.UPCOMING || stage == ReminderStage.DUE_DATE) {
+                    if (reminderRepository.existsByTenantIdAndInvoiceIdAndReminderTypeAndStatusIn(
+                            tenantId, inv.getId(), stage, List.of(ReminderStatus.SENT, ReminderStatus.QUEUED))) {
+                        continue;
+                    }
+                } else if (stage == ReminderStage.OVERDUE) {
+                    Optional<FeeReminder> lastOverdue = reminderRepository
+                            .findFirstByTenantIdAndInvoiceIdAndReminderTypeAndStatusInOrderByScheduledDateDescCreatedAtDesc(
+                                    tenantId, inv.getId(), ReminderStage.OVERDUE,
+                                    List.of(ReminderStatus.SENT, ReminderStatus.QUEUED)
+                            );
+                    if (lastOverdue.isPresent()
+                            && ChronoUnit.DAYS.between(lastOverdue.get().getScheduledDate(), asOfDate) < 3) {
+                        continue;
+                    }
                 }
 
                 UUID outboxId = notificationService.enqueueFeeReminderOutbox(
@@ -277,8 +295,7 @@ public class FeeReminderService {
         if (asOfDate.equals(dueDate)) {
             return ReminderStage.DUE_DATE;
         }
-        LocalDate upcomingStart = dueDate.minusDays(upcomingWindowDays);
-        if (!asOfDate.isBefore(upcomingStart)) {
+        if (upcomingWindowDays > 0 && asOfDate.equals(dueDate.minusDays(upcomingWindowDays))) {
             return ReminderStage.UPCOMING;
         }
         return null;

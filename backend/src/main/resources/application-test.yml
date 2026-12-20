@@ -35,5 +35,14 @@ tutorflow:
     from-address: noreply@tutorflow.test
     from-name: TutorFlow Test
     frontend-base-url: http://localhost:5173
+  ai:
+    gemini-api-key: ""
+    gemini-model: gemini-2.5-flash
+    gemini-api-base-url: https://generativelanguage.googleapis.com/v1beta
+  translation:
+    enabled: false
+    timeout-ms: 1500
+    tesseract-path: /opt/homebrew/bin/tesseract
+    ocr-enabled: false
   startup:
     fail-on-missing-env: false

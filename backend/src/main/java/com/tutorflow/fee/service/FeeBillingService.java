@@ -44,6 +44,7 @@ import com.tutorflow.fee.repository.InvoiceItemRepository;
 import com.tutorflow.fee.repository.PaymentAdjustmentRepository;
 import com.tutorflow.fee.repository.StudentFeeDiscountRepository;
 import com.tutorflow.student.service.StudentDtos;
+import com.tutorflow.student.service.StudentFeeRegistrationPort;
 import com.tutorflow.student.service.StudentFeeTabPort;
 import com.tutorflow.student.service.StudentService;
 import com.tutorflow.tenant.service.TenantProfileDto;
@@ -66,7 +67,7 @@ import org.springframework.util.StringUtils;
  * and Student Profile / Dashboard fee read models.
  */
 @Service
-public class FeeBillingService implements StudentFeeTabPort {
+public class FeeBillingService implements StudentFeeTabPort, StudentFeeRegistrationPort {
 
     private static final BigDecimal HUNDRED = new BigDecimal("100.00");
 
@@ -311,8 +312,18 @@ public class FeeBillingService implements StudentFeeTabPort {
     @Transactional
     public FeeDtos.MonthlyBillingRunSummary generateMonthlyInvoices(String billingMonthRaw, LocalDate overrideIssueDate) {
         TenantContext ctx = requireContext();
-        UUID tenantId = ctx.tenantId();
-        TenantProfileDto centre = tenantService.getCurrentCentre();
+        return generateMonthlyInvoicesForTenant(ctx.tenantId(), ctx.userId(), billingMonthRaw, overrideIssueDate);
+    }
+
+    @Transactional
+    public FeeDtos.MonthlyBillingRunSummary generateMonthlyInvoicesForTenant(
+            UUID tenantId,
+            UUID actorUserId,
+            String billingMonthRaw,
+            LocalDate overrideIssueDate
+    ) {
+        TenantProfileDto centre = tenantService.findSummary(tenantId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tuition centre not found."));
         YearMonth ym = parseBillingMonth(billingMonthRaw);
         LocalDate monthStart = ym.atDay(1);
         LocalDate monthEnd = ym.atEndOfMonth();
@@ -378,7 +389,7 @@ public class FeeBillingService implements StudentFeeTabPort {
                 continue;
             }
 
-            int dueDay = resolveDueDayForLines(lineItems, structures);
+            int dueDay = resolveDueDayForLines(student, lineItems, structures);
             LocalDate originalDueDate = ym.atDay(dueDay);
             Set<UUID> billedBatchIds = lineItems.stream()
                     .map(PendingLineItem::batchId)
@@ -460,19 +471,21 @@ public class FeeBillingService implements StudentFeeTabPort {
             ));
         }
 
-        auditRecorder.record(
-                tenantId,
-                ctx.userId(),
-                "MONTHLY_INVOICES_GENERATED",
-                "FEE_INVOICE",
-                ym.toString(),
-                null,
-                Map.of(
-                        "billingMonth", ym.toString(),
-                        "invoicesCreated", created.size(),
-                        "totalAmountBilled", totalAmountBilled.toPlainString()
-                )
-        );
+        if (!created.isEmpty() || actorUserId != null) {
+            auditRecorder.record(
+                    tenantId,
+                    actorUserId,
+                    "MONTHLY_INVOICES_GENERATED",
+                    "FEE_INVOICE",
+                    ym.toString(),
+                    null,
+                    Map.of(
+                            "billingMonth", ym.toString(),
+                            "invoicesCreated", created.size(),
+                            "totalAmountBilled", totalAmountBilled.toPlainString()
+                    )
+            );
+        }
 
         return new FeeDtos.MonthlyBillingRunSummary(
                 ym.toString(),
@@ -482,6 +495,96 @@ public class FeeBillingService implements StudentFeeTabPort {
                 skippedNoApplicableFee,
                 totalAmountBilled,
                 created
+        );
+    }
+
+    @Override
+    @Transactional
+    public void ensureInitialMonthlyInvoiceForStudent(
+            UUID tenantId,
+            UUID actorUserId,
+            UUID studentId,
+            BigDecimal monthlyFeeAmount,
+            Integer feeDueDay,
+            LocalDate joiningDate
+    ) {
+        if (monthlyFeeAmount == null || monthlyFeeAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        TenantProfileDto centre = tenantService.findSummary(tenantId).orElse(null);
+        if (centre == null) {
+            return;
+        }
+        LocalDate today = todayInZone(centre.timezone());
+        LocalDate anchor = joiningDate != null && joiningDate.isAfter(today) ? joiningDate : today;
+        YearMonth targetYm = YearMonth.from(anchor);
+
+        if (invoiceRepository.findByTenantIdAndStudentIdAndBillingMonthAndCustomFalse(
+                tenantId, studentId, targetYm.toString()).isPresent()) {
+            return;
+        }
+
+        int dueDay = clampDueDay(feeDueDay != null
+                ? feeDueDay
+                : (joiningDate != null ? joiningDate.getDayOfMonth() : 10));
+        LocalDate originalDueDate = targetYm.atDay(dueDay);
+        List<Holiday> holidays = holidayRepository.findByTenantIdAndHolidayDateBetweenOrderByHolidayDateAsc(
+                tenantId, originalDueDate, originalDueDate.plusDays(15)
+        );
+        LocalDate adjustedDueDate = adjustDueDateForHolidays(originalDueDate, Set.of(), holidays);
+
+        BigDecimal netTotal = scaleMoney(monthlyFeeAmount);
+        long seq = invoiceRepository.countByTenantId(tenantId) + 1;
+        String invoiceNum = "INV-" + targetYm.toString().replace("-", "") + "-" + String.format("%04d", seq);
+
+        FeeInvoice inv = new FeeInvoice();
+        inv.setTenantId(tenantId);
+        inv.setStudentId(studentId);
+        inv.setInvoiceNumber(invoiceNum);
+        inv.setBillingMonth(targetYm.toString());
+        inv.setCustom(false);
+        inv.setIssueDate(today);
+        inv.setOriginalDueDate(originalDueDate);
+        inv.setDueDate(adjustedDueDate);
+        inv.setAdjustedForHoliday(!adjustedDueDate.equals(originalDueDate));
+        inv.setCurrencyCode(centre.currencyCode());
+        inv.setSubtotalAmount(netTotal);
+        inv.setDiscountAmount(zero());
+        inv.setLateFeeAmount(zero());
+        inv.setWaivedAmount(zero());
+        inv.setTotalAmount(netTotal);
+        inv.setPaidAmount(zero());
+        inv.setRefundedAmount(zero());
+        inv.setBalanceAmount(netTotal);
+        inv.setStatus(today.isAfter(adjustedDueDate) ? InvoiceStatus.OVERDUE : InvoiceStatus.ISSUED);
+
+        FeeInvoice savedInv = invoiceRepository.saveAndFlush(inv);
+
+        InvoiceItem item = new InvoiceItem();
+        item.setTenantId(tenantId);
+        item.setInvoiceId(savedInv.getId());
+        item.setDescription("Monthly Tuition Fee (" + targetYm + ")");
+        item.setQuantity(BigDecimal.ONE.setScale(4, RoundingMode.HALF_UP));
+        item.setUnitAmount(netTotal);
+        item.setDiscountAmount(zero());
+        item.setLineTotal(netTotal);
+        item.setPeriodStart(maxDate(targetYm.atDay(1), joiningDate != null ? joiningDate : targetYm.atDay(1)));
+        item.setPeriodEnd(targetYm.atEndOfMonth());
+        itemRepository.save(item);
+
+        auditRecorder.record(
+                tenantId,
+                actorUserId,
+                "STUDENT_INITIAL_INVOICE_CREATED",
+                "FEE_INVOICE",
+                savedInv.getId().toString(),
+                null,
+                Map.of(
+                        "studentId", studentId.toString(),
+                        "invoiceNumber", invoiceNum,
+                        "amount", netTotal.toPlainString(),
+                        "dueDate", adjustedDueDate.toString()
+                )
         );
     }
 
@@ -593,12 +696,38 @@ public class FeeBillingService implements StudentFeeTabPort {
             int page,
             int size
     ) {
+        return listInvoices(statusFilter, studentIdFilter, billingMonthFilter, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<FeeDtos.InvoiceDto> listInvoices(
+            InvoiceStatus statusFilter,
+            UUID studentIdFilter,
+            String billingMonthFilter,
+            String queryFilter,
+            int page,
+            int size
+    ) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         Pageable pageable = PageRequest.of(
                 Math.max(page, 0),
                 Math.min(Math.max(size, 1), 100),
                 Sort.by(Sort.Direction.DESC, "issueDate", "createdAt")
         );
+
+        Set<UUID> matchedStudentIds = null;
+        if (StringUtils.hasText(queryFilter)) {
+            String q = queryFilter.trim().toLowerCase(Locale.ROOT);
+            matchedStudentIds = studentService.findAllStudentsSummaryForTenant(tenantId).stream()
+                    .filter(s -> s.fullName().toLowerCase(Locale.ROOT).contains(q)
+                            || s.admissionNumber().toLowerCase(Locale.ROOT).contains(q))
+                    .map(StudentService.ReportStudentBrief::studentId)
+                    .collect(Collectors.toSet());
+            if (matchedStudentIds.isEmpty()) {
+                return PageResponse.from(Page.empty(pageable));
+            }
+        }
+        final Set<UUID> queryStudentIds = matchedStudentIds;
 
         Specification<FeeInvoice> spec = (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -608,6 +737,9 @@ public class FeeBillingService implements StudentFeeTabPort {
             }
             if (studentIdFilter != null) {
                 predicates.add(cb.equal(root.get("studentId"), studentIdFilter));
+            }
+            if (queryStudentIds != null) {
+                predicates.add(root.get("studentId").in(queryStudentIds));
             }
             if (StringUtils.hasText(billingMonthFilter)) {
                 predicates.add(cb.equal(root.get("billingMonth"), billingMonthFilter.trim()));
@@ -849,8 +981,28 @@ public class FeeBillingService implements StudentFeeTabPort {
             );
         }
 
-        // 2. Centre-wide structures (batchId == null) for active students
-        if (!centreWideStructures.isEmpty()) {
+        // 2. Direct per-student monthly fee (set when registering/editing student) takes precedence over generic centre-wide structures
+        boolean hasDirectStudentFee = student.autoGenerateFee()
+                && student.monthlyFeeAmount() != null
+                && student.monthlyFeeAmount().compareTo(BigDecimal.ZERO) > 0;
+        if (hasDirectStudentFee) {
+            LocalDate stuStart = maxDate(monthStart, student.joiningDate());
+            if (!stuStart.isAfter(monthEnd)) {
+                BigDecimal amt = scaleMoney(student.monthlyFeeAmount());
+                lines.add(new PendingLineItem(
+                        null,
+                        null,
+                        "Monthly Tuition Fee (" + ym + ")",
+                        BigDecimal.ONE.setScale(4, RoundingMode.HALF_UP),
+                        amt,
+                        amt,
+                        zero(),
+                        stuStart,
+                        monthEnd
+                ));
+            }
+        } else if (!centreWideStructures.isEmpty()) {
+            // 3. Centre-wide structures (batchId == null) for active students without a personal monthly fee
             LocalDate stuStart = maxDate(monthStart, student.joiningDate());
             if (!stuStart.isAfter(monthEnd)) {
                 addLinesForStructuresInWindow(
@@ -938,7 +1090,14 @@ public class FeeBillingService implements StudentFeeTabPort {
         return totalDiscount.min(baseAmount);
     }
 
-    private static int resolveDueDayForLines(List<PendingLineItem> lines, List<FeeStructure> structures) {
+    private static int resolveDueDayForLines(
+            StudentService.BillingStudentBrief student,
+            List<PendingLineItem> lines,
+            List<FeeStructure> structures
+    ) {
+        if (student != null && student.feeDueDay() != null) {
+            return clampDueDay(student.feeDueDay());
+        }
         Map<UUID, FeeStructure> byId = structures.stream().collect(Collectors.toMap(FeeStructure::getId, f -> f));
         int dueDay = 10;
         for (PendingLineItem pli : lines) {

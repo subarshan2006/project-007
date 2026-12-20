@@ -232,6 +232,59 @@ public class PaymentLedgerService {
         return work != null ? work.payment() : null;
     }
 
+    public FeeDtos.BulkMarkPaidSummary markInvoicesPaid(BulkMarkPaidCommand cmd) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        if (cmd.invoiceIds() == null || cmd.invoiceIds().isEmpty()) {
+            throw validationError("invoiceIds", "Select at least one invoice to mark as paid.");
+        }
+
+        PaymentMethod method = cmd.paymentMethod() != null ? cmd.paymentMethod() : PaymentMethod.CASH;
+        boolean sendReceipt = cmd.sendWhatsAppReceipt() == null || cmd.sendWhatsAppReceipt();
+        List<UUID> uniqueInvoiceIds = cmd.invoiceIds().stream().filter(id -> id != null).distinct().toList();
+
+        int markedCount = 0;
+        int skippedCount = 0;
+        BigDecimal totalCollected = FeeBillingService.zero();
+        List<FeeDtos.PaymentDto> createdPayments = new ArrayList<>();
+
+        for (UUID invoiceId : uniqueInvoiceIds) {
+            FeeInvoice inv = invoiceRepository.findByIdAndTenantId(invoiceId, tenantId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Invoice not found: " + invoiceId));
+
+            if (inv.getStatus() == InvoiceStatus.PAID
+                    || inv.getStatus() == InvoiceStatus.WAIVED
+                    || inv.getStatus() == InvoiceStatus.VOID
+                    || inv.getBalanceAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                skippedCount++;
+                continue;
+            }
+
+            BigDecimal due = FeeBillingService.scaleMoney(inv.getBalanceAmount());
+            String idempKey = "bulk-mark-paid-" + inv.getId() + "-" + due.toPlainString();
+            FeeDtos.PaymentDto payment = recordPayment(
+                    new RecordPaymentCommand(
+                            inv.getStudentId(),
+                            due,
+                            method,
+                            null,
+                            cmd.paymentDate(),
+                            null,
+                            false,
+                            StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : "Marked paid via fee checklist",
+                            List.of(new AllocationInput(inv.getId(), due)),
+                            sendReceipt
+                    ),
+                    idempKey
+            );
+            createdPayments.add(payment);
+            totalCollected = totalCollected.add(due);
+            markedCount++;
+        }
+
+        return new FeeDtos.BulkMarkPaidSummary(markedCount, skippedCount, totalCollected, createdPayments);
+    }
+
     public FeeDtos.PaymentDto verifyPayment(UUID paymentId, boolean approve, String verificationNotes) {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
@@ -825,6 +878,15 @@ public class PaymentLedgerService {
             BigDecimal amount,
             String reason,
             String referenceNumber
+    ) {
+    }
+
+    public record BulkMarkPaidCommand(
+            List<UUID> invoiceIds,
+            PaymentMethod paymentMethod,
+            LocalDate paymentDate,
+            String notes,
+            Boolean sendWhatsAppReceipt
     ) {
     }
 }

@@ -84,7 +84,7 @@ function buildRequestHeaders(init?: ApiRequestOptions, overrideToken?: string): 
   if (!headers.has('X-Request-Id')) {
     headers.set('X-Request-Id', generateRequestId());
   }
-  if (init?.body && !headers.has('Content-Type')) {
+  if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (overrideToken) {

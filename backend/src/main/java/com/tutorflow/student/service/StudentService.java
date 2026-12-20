@@ -1,6 +1,7 @@
 package com.tutorflow.student.service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -64,6 +65,7 @@ public class StudentService {
     private final ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider;
     private final ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider;
     private final ObjectProvider<StudentFeeTabPort> feeTabPortProvider;
+    private final ObjectProvider<StudentFeeRegistrationPort> feeRegistrationPortProvider;
     private final ObjectProvider<StudentAcademicTabPort> academicTabPortProvider;
     private final Clock clock;
 
@@ -79,6 +81,7 @@ public class StudentService {
             ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider,
             ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider,
             ObjectProvider<StudentFeeTabPort> feeTabPortProvider,
+            ObjectProvider<StudentFeeRegistrationPort> feeRegistrationPortProvider,
             ObjectProvider<StudentAcademicTabPort> academicTabPortProvider,
             Clock clock
     ) {
@@ -93,6 +96,7 @@ public class StudentService {
         this.attendanceTabPortProvider = attendanceTabPortProvider;
         this.communicationTabPortProvider = communicationTabPortProvider;
         this.feeTabPortProvider = feeTabPortProvider;
+        this.feeRegistrationPortProvider = feeRegistrationPortProvider;
         this.academicTabPortProvider = academicTabPortProvider;
         this.clock = clock;
     }
@@ -122,6 +126,7 @@ public class StudentService {
         }
 
         validateDates(cmd.joiningDate(), cmd.dateOfBirth());
+        validateFeeConfig(cmd.monthlyFeeAmount(), cmd.feeDueDay());
 
         Student student = new Student();
         student.setTenantId(tenantId);
@@ -134,6 +139,13 @@ public class StudentService {
         student.setDateOfBirth(cmd.dateOfBirth());
         student.setStatus(StudentStatus.ACTIVE);
         student.setNotes(StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : null);
+        student.setMonthlyFeeAmount(cmd.monthlyFeeAmount() != null
+                ? cmd.monthlyFeeAmount().setScale(2, RoundingMode.HALF_UP)
+                : null);
+        student.setFeeDueDay(cmd.feeDueDay() != null
+                ? cmd.feeDueDay()
+                : (cmd.monthlyFeeAmount() != null ? Math.min(cmd.joiningDate().getDayOfMonth(), 28) : null));
+        student.setAutoGenerateFee(cmd.autoGenerateFee() == null || cmd.autoGenerateFee());
 
         Student savedStudent = studentRepository.save(student);
 
@@ -176,6 +188,24 @@ public class StudentService {
                 null,
                 snapshot(savedStudent)
         );
+
+        if (savedStudent.isAutoGenerateFee()
+                && savedStudent.getMonthlyFeeAmount() != null
+                && savedStudent.getMonthlyFeeAmount().compareTo(BigDecimal.ZERO) > 0) {
+            StudentFeeRegistrationPort feePort = feeRegistrationPortProvider != null
+                    ? feeRegistrationPortProvider.getIfAvailable()
+                    : null;
+            if (feePort != null) {
+                feePort.ensureInitialMonthlyInvoiceForStudent(
+                        tenantId,
+                        context.userId(),
+                        savedStudent.getId(),
+                        savedStudent.getMonthlyFeeAmount(),
+                        savedStudent.getFeeDueDay(),
+                        savedStudent.getJoiningDate()
+                );
+            }
+        }
 
         StudentDtos.StudentDto response = StudentDtos.StudentDto.from(
                 savedStudent,
@@ -285,7 +315,15 @@ public class StudentService {
                         tenantId, StudentStatus.ACTIVE, periodEnd
                 )
                 .stream()
-                .map(s -> new BillingStudentBrief(s.getId(), s.getFullName(), s.getAdmissionNumber(), s.getJoiningDate()))
+                .map(s -> new BillingStudentBrief(
+                        s.getId(),
+                        s.getFullName(),
+                        s.getAdmissionNumber(),
+                        s.getJoiningDate(),
+                        s.getMonthlyFeeAmount(),
+                        s.getFeeDueDay(),
+                        s.isAutoGenerateFee()
+                ))
                 .toList();
     }
 
@@ -357,6 +395,16 @@ public class StudentService {
 
         if (cmd.notes() != null) {
             student.setNotes(StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : null);
+        }
+        validateFeeConfig(cmd.monthlyFeeAmount(), cmd.feeDueDay());
+        if (cmd.monthlyFeeAmount() != null) {
+            student.setMonthlyFeeAmount(cmd.monthlyFeeAmount().setScale(2, RoundingMode.HALF_UP));
+        }
+        if (cmd.feeDueDay() != null) {
+            student.setFeeDueDay(cmd.feeDueDay());
+        }
+        if (cmd.autoGenerateFee() != null) {
+            student.setAutoGenerateFee(cmd.autoGenerateFee());
         }
 
         Student saved = studentRepository.save(student);
@@ -741,10 +789,44 @@ public class StudentService {
         map.put("joiningDate", s.getJoiningDate().toString());
         map.put("dateOfBirth", s.getDateOfBirth() != null ? s.getDateOfBirth().toString() : null);
         map.put("status", s.getStatus().name());
+        map.put("monthlyFeeAmount", s.getMonthlyFeeAmount() != null ? s.getMonthlyFeeAmount().toPlainString() : null);
+        map.put("feeDueDay", s.getFeeDueDay());
+        map.put("autoGenerateFee", s.isAutoGenerateFee());
         return map;
     }
 
-    public record BillingStudentBrief(UUID studentId, String fullName, String admissionNumber, LocalDate joiningDate) {
+    private static void validateFeeConfig(BigDecimal monthlyFeeAmount, Integer feeDueDay) {
+        if (monthlyFeeAmount != null && monthlyFeeAmount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ApiException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "One or more request fields failed validation.",
+                    null,
+                    List.of(new GlobalExceptionHandler.FieldViolation(
+                            "monthlyFeeAmount", "Monthly fee amount cannot be negative."
+                    ))
+            );
+        }
+        if (feeDueDay != null && (feeDueDay < 1 || feeDueDay > 28)) {
+            throw new ApiException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "One or more request fields failed validation.",
+                    null,
+                    List.of(new GlobalExceptionHandler.FieldViolation(
+                            "feeDueDay", "Fee due day must be between 1 and 28."
+                    ))
+            );
+        }
+    }
+
+    public record BillingStudentBrief(
+            UUID studentId,
+            String fullName,
+            String admissionNumber,
+            LocalDate joiningDate,
+            BigDecimal monthlyFeeAmount,
+            Integer feeDueDay,
+            boolean autoGenerateFee
+    ) {
     }
 
     public record ReportStudentBrief(
@@ -775,8 +857,25 @@ public class StudentService {
             LocalDate joiningDate,
             LocalDate dateOfBirth,
             String notes,
+            BigDecimal monthlyFeeAmount,
+            Integer feeDueDay,
+            Boolean autoGenerateFee,
             List<InitialGuardianAttachment> guardians
     ) {
+        public CreateStudentCommand(
+                String fullName,
+                String admissionNumber,
+                String schoolName,
+                String grade,
+                List<String> subjects,
+                LocalDate joiningDate,
+                LocalDate dateOfBirth,
+                String notes,
+                List<InitialGuardianAttachment> guardians
+        ) {
+            this(fullName, admissionNumber, schoolName, grade, subjects, joiningDate,
+                    dateOfBirth, notes, null, null, Boolean.TRUE, guardians);
+        }
     }
 
     public record UpdateStudentCommand(
@@ -787,7 +886,10 @@ public class StudentService {
             List<String> subjects,
             LocalDate joiningDate,
             LocalDate dateOfBirth,
-            String notes
+            String notes,
+            BigDecimal monthlyFeeAmount,
+            Integer feeDueDay,
+            Boolean autoGenerateFee
     ) {
     }
 }

@@ -86,6 +86,9 @@ export function StudentsWorkspaceView() {
   const [subjectsText, setSubjectsText] = useState('');
   const [joiningDate, setJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dateOfBirth, setDateOfBirth] = useState('');
+  const [monthlyFeeAmount, setMonthlyFeeAmount] = useState('');
+  const [feeDueDay, setFeeDueDay] = useState('5');
+  const [autoGenerateFee, setAutoGenerateFee] = useState(true);
   const [guardianAttachMode, setGuardianAttachMode] = useState<'none' | 'existing' | 'new'>('new');
   const [existingGuardianId, setExistingGuardianId] = useState('');
   const [relationship, setRelationship] = useState<GuardianRelationship>('MOTHER');
@@ -94,6 +97,7 @@ export function StudentsWorkspaceView() {
   const [gSecondaryPhone, setGSecondaryPhone] = useState('');
   const [gWhatsappEnabled, setGWhatsappEnabled] = useState(true);
   const [gConsentStatus, setGConsentStatus] = useState<GuardianConsentStatus>('OPTED_IN');
+  const [gPreferredLanguage, setGPreferredLanguage] = useState<'en' | 'ta'>('en');
 
   // Create standalone guardian form
   const [standaloneName, setStandaloneName] = useState('');
@@ -102,6 +106,7 @@ export function StudentsWorkspaceView() {
   const [standaloneEmail, setStandaloneEmail] = useState('');
   const [standaloneWhatsapp, setStandaloneWhatsapp] = useState(true);
   const [standaloneConsent, setStandaloneConsent] = useState<GuardianConsentStatus>('OPTED_IN');
+  const [standaloneLanguage, setStandaloneLanguage] = useState<'en' | 'ta'>('en');
 
   const loadStudents = useCallback(async () => {
     setLoadingStudents(true);
@@ -180,12 +185,16 @@ export function StudentsWorkspaceView() {
                     whatsappEnabled: gWhatsappEnabled,
                     consentStatus: gConsentStatus,
                     consentSource: 'ADMISSION_FORM',
+                    preferredLanguage: gPreferredLanguage,
                   },
                   relationship,
                   primaryContact: true,
                   receivesNotifications: true,
                 },
               ];
+
+      const parsedFee = monthlyFeeAmount.trim() ? Number.parseFloat(monthlyFeeAmount) : undefined;
+      const parsedDueDay = feeDueDay.trim() ? Number.parseInt(feeDueDay, 10) : undefined;
 
       const created = await createStudent({
         fullName,
@@ -198,6 +207,9 @@ export function StudentsWorkspaceView() {
           .filter(Boolean),
         joiningDate,
         dateOfBirth: dateOfBirth || undefined,
+        monthlyFeeAmount: parsedFee !== undefined && !Number.isNaN(parsedFee) ? parsedFee : undefined,
+        feeDueDay: parsedDueDay !== undefined && !Number.isNaN(parsedDueDay) ? parsedDueDay : undefined,
+        autoGenerateFee,
         guardians: guardianAttachments,
       });
 
@@ -208,9 +220,13 @@ export function StudentsWorkspaceView() {
       setGrade('');
       setSubjectsText('');
       setDateOfBirth('');
+      setMonthlyFeeAmount('');
+      setFeeDueDay('5');
+      setAutoGenerateFee(true);
       setGName('');
       setGPhone('');
       setGSecondaryPhone('');
+      setGPreferredLanguage('en');
       setBanner({
         tone: 'present',
         text: `Student "${created.fullName}" (#${created.admissionNumber}) registered.`,
@@ -236,12 +252,14 @@ export function StudentsWorkspaceView() {
         whatsappEnabled: standaloneWhatsapp,
         consentStatus: standaloneConsent,
         consentSource: 'GUARDIAN_DIRECTORY',
+        preferredLanguage: standaloneLanguage,
       });
       setShowCreateGuardian(false);
       setStandaloneName('');
       setStandalonePhone('');
       setStandaloneSecondary('');
       setStandaloneEmail('');
+      setStandaloneLanguage('en');
       setBanner({ tone: 'present', text: `Guardian "${created.fullName}" created.` });
       await loadGuardians();
     } catch (err) {
@@ -429,6 +447,37 @@ export function StudentsWorkspaceView() {
                     <input id="s-dob" type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
                   </div>
                 </div>
+                <div>
+                  <label htmlFor="s-monthly-fee" className="block text-xs font-semibold">Monthly Tuition Fee</label>
+                  <input
+                    id="s-monthly-fee"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={monthlyFeeAmount}
+                    onChange={(e) => setMonthlyFeeAmount(e.target.value)}
+                    placeholder="e.g. 1500.00"
+                    className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="s-fee-due-day" className="block text-xs font-semibold">Fee Paying Day (1–28)</label>
+                  <input
+                    id="s-fee-due-day"
+                    type="number"
+                    min="1"
+                    max="28"
+                    value={feeDueDay}
+                    onChange={(e) => setFeeDueDay(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold">
+                    <input type="checkbox" checked={autoGenerateFee} onChange={(e) => setAutoGenerateFee(e.target.checked)} />
+                    Auto-generate monthly fee & reminders
+                  </label>
+                </div>
               </div>
 
               <div className="border-t border-[var(--tf-border-subtle)] pt-4 space-y-3">
@@ -507,7 +556,19 @@ export function StudentsWorkspaceView() {
                         <option value="WITHDRAWN">WITHDRAWN</option>
                       </select>
                     </div>
-                    <div className="flex items-end pb-2">
+                    <div>
+                      <label htmlFor="s-g-lang" className="block text-xs font-semibold">Parent Language</label>
+                      <select
+                        id="s-g-lang"
+                        value={gPreferredLanguage}
+                        onChange={(e) => setGPreferredLanguage(e.target.value as 'en' | 'ta')}
+                        className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="en">English (en)</option>
+                        <option value="ta">Tamil — தமிழ் (ta)</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end pb-2 sm:col-span-3">
                       <label className="inline-flex items-center gap-2 text-xs font-semibold">
                         <input type="checkbox" checked={gWhatsappEnabled} onChange={(e) => setGWhatsappEnabled(e.target.checked)} />
                         WhatsApp Enabled
@@ -552,6 +613,11 @@ export function StudentsWorkspaceView() {
                     <td className="px-4 py-3 text-xs">
                       <div className="font-semibold text-[var(--tf-navy-800)]">{s.grade}</div>
                       <div className="text-[var(--tf-text-secondary)]">{s.subjects.join(', ') || '—'}</div>
+                      {s.monthlyFeeAmount != null && s.monthlyFeeAmount > 0 && (
+                        <div className="mt-0.5 font-mono text-[11px] font-semibold text-[#166534]">
+                          Fee: {s.monthlyFeeAmount.toFixed(2)} • Due Day {s.feeDueDay ?? 10}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs">
                       {s.guardians.length === 0 ? (
@@ -562,6 +628,9 @@ export function StudentsWorkspaceView() {
                             <div key={g.guardianId} className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium text-[var(--tf-text-primary)]">{g.fullName}</span>
                               <span className="font-mono text-[var(--tf-text-secondary)]">{g.primaryPhone}</span>
+                              <StatusBadge tone={g.preferredLanguage === 'ta' ? 'finalized' : 'neutral'}>
+                                {g.preferredLanguage === 'ta' ? 'Tamil' : 'EN'}
+                              </StatusBadge>
                               <StatusBadge tone={consentTone(g.consentStatus)}>{g.consentStatus}</StatusBadge>
                             </div>
                           ))}
@@ -666,7 +735,14 @@ export function StudentsWorkspaceView() {
                   <option value="WITHDRAWN">WITHDRAWN</option>
                 </select>
               </div>
-              <div className="flex items-end justify-between gap-2 pb-1">
+              <div>
+                <label htmlFor="sg-lang" className="block text-xs font-semibold">Parent Language</label>
+                <select id="sg-lang" value={standaloneLanguage} onChange={(e) => setStandaloneLanguage(e.target.value as 'en' | 'ta')} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                  <option value="en">English (en)</option>
+                  <option value="ta">Tamil — தமிழ் (ta)</option>
+                </select>
+              </div>
+              <div className="flex items-end justify-between gap-2 pb-1 sm:col-span-3">
                 <label className="inline-flex items-center gap-1.5 text-xs font-semibold">
                   <input type="checkbox" checked={standaloneWhatsapp} onChange={(e) => setStandaloneWhatsapp(e.target.checked)} />
                   WhatsApp
@@ -687,6 +763,9 @@ export function StudentsWorkspaceView() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <StatusBadge tone={g.preferredLanguage === 'ta' ? 'finalized' : 'neutral'}>
+                      {g.preferredLanguage === 'ta' ? 'Tamil' : 'English'}
+                    </StatusBadge>
                     <StatusBadge tone={g.whatsappEnabled ? 'leave' : 'neutral'}>
                       {g.whatsappEnabled ? 'WhatsApp' : 'No WhatsApp'}
                     </StatusBadge>
