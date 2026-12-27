@@ -38,8 +38,9 @@ import {
   type StudentIndividualReport,
   type StudentOption,
 } from './reportsApi';
+import { MonthlyReportsPanel } from './MonthlyReportsPanel';
 
-type ReportTab = ReportType | 'SNAPSHOT_JOBS';
+type ReportTab = ReportType | 'SNAPSHOT_JOBS' | 'MONTHLY_ACADEMIC';
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -123,6 +124,7 @@ export function ReportsWorkspaceView() {
         { id: 'FINANCE' as const, label: 'Finance & Reconciliation', icon: Wallet, visible: canViewAll },
         { id: 'CENTRE_ADMIN' as const, label: 'Centre Administration', icon: Building2, visible: canViewAll },
         { id: 'STUDENT_INDIVIDUAL' as const, label: 'Student Report', icon: UserCheck, visible: true },
+        { id: 'MONTHLY_ACADEMIC' as const, label: 'Monthly PDF Reports', icon: FileText, visible: true },
         { id: 'SNAPSHOT_JOBS' as const, label: 'Snapshot Exports', icon: Clock, visible: true },
       ].filter((t) => t.visible),
     [canViewAll]
@@ -205,7 +207,9 @@ export function ReportsWorkspaceView() {
   }, [activeTab, dateFilter, monthFilter, fromDate, toDate, selectedBatchId, selectedStudentId, mode]);
 
   const activeExportType: ReportType =
-    activeTab === 'SNAPSHOT_JOBS' ? (canViewAll ? 'FINANCE' : 'DAILY_ATTENDANCE') : activeTab;
+    activeTab === 'SNAPSHOT_JOBS' || activeTab === 'MONTHLY_ACADEMIC'
+      ? (canViewAll ? 'FINANCE' : 'DAILY_ATTENDANCE')
+      : activeTab;
 
   const currentParams = () => ({
     date: dateFilter,
@@ -788,6 +792,13 @@ export function ReportsWorkspaceView() {
             </div>
           )}
         </section>
+      )}
+
+      {activeTab === 'MONTHLY_ACADEMIC' && (
+        <MonthlyReportsPanel
+          studentOptions={studentOptions}
+          batchOptions={batchOptions}
+        />
       )}
     </div>
   );

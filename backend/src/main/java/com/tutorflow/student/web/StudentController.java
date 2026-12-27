@@ -3,6 +3,7 @@ package com.tutorflow.student.web;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.tutorflow.common.web.PageResponse;
@@ -11,6 +12,7 @@ import com.tutorflow.student.domain.GuardianRelationship;
 import com.tutorflow.student.domain.StudentStatus;
 import com.tutorflow.student.service.GuardianService;
 import com.tutorflow.student.service.StudentDtos;
+import com.tutorflow.student.service.StudentImportExportService;
 import com.tutorflow.student.service.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -22,7 +24,10 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -35,6 +40,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Tenant-scoped API for student registration, search, profile tabs, lifecycle transitions,
@@ -47,10 +53,16 @@ public class StudentController {
 
     private final StudentService studentService;
     private final GuardianService guardianService;
+    private final StudentImportExportService importExportService;
 
-    public StudentController(StudentService studentService, GuardianService guardianService) {
+    public StudentController(
+            StudentService studentService,
+            GuardianService guardianService,
+            StudentImportExportService importExportService
+    ) {
         this.studentService = studentService;
         this.guardianService = guardianService;
+        this.importExportService = importExportService;
     }
 
     @PostMapping
@@ -87,10 +99,15 @@ public class StudentController {
                         request.fullName(),
                         request.admissionNumber(),
                         request.schoolName(),
+                        request.educationBoard(),
                         request.grade(),
                         request.subjects(),
+                        request.assignedTutorId(),
                         request.joiningDate(),
                         request.dateOfBirth(),
+                        request.alternativeContactNumber(),
+                        request.preferredLanguage(),
+                        request.notificationPreferences(),
                         request.notes(),
                         request.monthlyFeeAmount(),
                         request.feeDueDay(),
@@ -110,11 +127,81 @@ public class StudentController {
             @RequestParam(required = false) StudentStatus status,
             @RequestParam(required = false) String grade,
             @RequestParam(required = false) String subject,
+            @RequestParam(required = false) UUID batchId,
+            @RequestParam(required = false) UUID tutorId,
+            @RequestParam(required = false) String feeStatus,
             @RequestParam(required = false) String scope,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(studentService.listStudents(query, status, grade, subject, scope, page, size));
+        return ResponseEntity.ok(studentService.listStudents(
+                query, status, grade, subject, batchId, tutorId, feeStatus, scope, page, size));
+    }
+
+    @GetMapping("/duplicates")
+    @PreAuthorize("hasAuthority('STUDENT_REGISTER') or hasAuthority('STUDENT_VIEW_ALL')")
+    @Operation(summary = "Detect potential duplicate students by name or guardian WhatsApp/phone")
+    public ResponseEntity<List<StudentDtos.DuplicateCandidate>> findDuplicates(
+            @RequestParam(required = false) String fullName,
+            @RequestParam(required = false) String phone
+    ) {
+        return ResponseEntity.ok(studentService.findDuplicateCandidates(fullName, phone));
+    }
+
+    @GetMapping("/import-template")
+    @PreAuthorize("hasAuthority('STUDENT_REGISTER')")
+    @Operation(summary = "Download CSV or XLSX bulk student import template")
+    public ResponseEntity<byte[]> downloadImportTemplate(
+            @RequestParam(defaultValue = "csv") String format
+    ) {
+        byte[] bytes = importExportService.buildImportTemplate(format);
+        boolean isXlsx = "xlsx".equalsIgnoreCase(format);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(isXlsx
+                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                : "text/csv; charset=UTF-8"));
+        headers.setContentDisposition(ContentDisposition.attachment()
+                .filename(isXlsx ? "student-import-template.xlsx" : "student-import-template.csv")
+                .build());
+        return ResponseEntity.ok().headers(headers).body(bytes);
+    }
+
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('STUDENT_REGISTER')")
+    @Operation(summary = "Bulk import students from CSV or XLSX with duplicate protection")
+    public ResponseEntity<StudentDtos.ImportStudentsResponse> importStudents(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(defaultValue = "true") boolean skipDuplicates
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(importExportService.importStudents(file, skipDuplicates));
+    }
+
+    @GetMapping("/export")
+    @PreAuthorize("hasAuthority('STUDENT_VIEW_ALL') or hasAuthority('STUDENT_VIEW_ASSIGNED')")
+    @Operation(summary = "Export authorised student records as CSV or XLSX")
+    public ResponseEntity<byte[]> exportStudents(
+            @RequestParam(defaultValue = "csv") String format,
+            @RequestParam(required = false) String query,
+            @RequestParam(required = false) StudentStatus status,
+            @RequestParam(required = false) String grade,
+            @RequestParam(required = false) String subject,
+            @RequestParam(required = false) UUID batchId,
+            @RequestParam(required = false) UUID tutorId,
+            @RequestParam(required = false) String feeStatus,
+            @RequestParam(required = false) String scope
+    ) {
+        byte[] bytes = importExportService.exportStudents(
+                format, query, status, grade, subject, batchId, tutorId, feeStatus, scope);
+        boolean isXlsx = "xlsx".equalsIgnoreCase(format);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(isXlsx
+                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                : "text/csv; charset=UTF-8"));
+        headers.setContentDisposition(ContentDisposition.attachment()
+                .filename(isXlsx ? "students-export.xlsx" : "students-export.csv")
+                .build());
+        return ResponseEntity.ok().headers(headers).body(bytes);
     }
 
     @GetMapping("/{studentId}")
@@ -144,10 +231,15 @@ public class StudentController {
                         request.fullName(),
                         request.admissionNumber(),
                         request.schoolName(),
+                        request.educationBoard(),
                         request.grade(),
                         request.subjects(),
+                        request.assignedTutorId(),
                         request.joiningDate(),
                         request.dateOfBirth(),
+                        request.alternativeContactNumber(),
+                        request.preferredLanguage(),
+                        request.notificationPreferences(),
                         request.notes(),
                         request.monthlyFeeAmount(),
                         request.feeDueDay(),
@@ -282,12 +374,17 @@ public class StudentController {
 
     public record CreateStudentRequest(
             @NotBlank @Size(min = 2, max = 160) String fullName,
-            @NotBlank @Size(min = 1, max = 64) String admissionNumber,
+            @Size(max = 64) String admissionNumber,
             @Size(max = 160) String schoolName,
+            @Size(max = 48) String educationBoard,
             @NotBlank @Size(min = 1, max = 64) String grade,
             List<@Size(max = 80) String> subjects,
+            UUID assignedTutorId,
             @NotNull LocalDate joiningDate,
             LocalDate dateOfBirth,
+            @Size(max = 32) String alternativeContactNumber,
+            @Size(max = 16) String preferredLanguage,
+            Map<String, Boolean> notificationPreferences,
             @Size(max = 500) String notes,
             @DecimalMin("0.00") BigDecimal monthlyFeeAmount,
             @Min(1) @Max(28) Integer feeDueDay,
@@ -300,10 +397,15 @@ public class StudentController {
             @Size(min = 2, max = 160) String fullName,
             @Size(min = 1, max = 64) String admissionNumber,
             @Size(max = 160) String schoolName,
+            @Size(max = 48) String educationBoard,
             @Size(min = 1, max = 64) String grade,
             List<@Size(max = 80) String> subjects,
+            UUID assignedTutorId,
             LocalDate joiningDate,
             LocalDate dateOfBirth,
+            @Size(max = 32) String alternativeContactNumber,
+            @Size(max = 16) String preferredLanguage,
+            Map<String, Boolean> notificationPreferences,
             @Size(max = 500) String notes,
             @DecimalMin("0.00") BigDecimal monthlyFeeAmount,
             @Min(1) @Max(28) Integer feeDueDay,

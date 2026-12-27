@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.tutorflow.audit.service.AuditRecorder;
@@ -16,7 +17,7 @@ import com.tutorflow.student.domain.StudentGuardian;
 import com.tutorflow.student.domain.StudentStatus;
 
 /**
- * Canonical Sprint 2 Student & Guardian read/write contracts.
+ * Canonical Student & Guardian read/write contracts.
  */
 public final class StudentDtos {
 
@@ -70,10 +71,15 @@ public final class StudentDtos {
             String fullName,
             String admissionNumber,
             String schoolName,
+            String educationBoard,
             String grade,
             List<String> subjects,
+            UUID assignedTutorId,
             LocalDate joiningDate,
             LocalDate dateOfBirth,
+            String alternativeContactNumber,
+            String preferredLanguage,
+            Map<String, Boolean> notificationPreferences,
             StudentStatus status,
             String notes,
             BigDecimal monthlyFeeAmount,
@@ -92,10 +98,17 @@ public final class StudentDtos {
                     student.getFullName(),
                     student.getAdmissionNumber(),
                     student.getSchoolName(),
+                    student.getEducationBoard(),
                     student.getGrade(),
                     List.copyOf(student.getSubjects()),
+                    student.getAssignedTutorId(),
                     student.getJoiningDate(),
                     student.getDateOfBirth(),
+                    student.getAlternativeContactNumber(),
+                    student.getPreferredLanguage(),
+                    student.getNotificationPreferences() != null
+                            ? Map.copyOf(student.getNotificationPreferences())
+                            : Student.defaultNotificationPreferences(),
                     student.getStatus(),
                     student.getNotes(),
                     student.getMonthlyFeeAmount(),
@@ -211,6 +224,12 @@ public final class StudentDtos {
     ) {
     }
 
+    public record DailyStudyTabSection(
+            int entriesCount,
+            List<MapItem> entries
+    ) {
+    }
+
     public record CommunicationTabSection(
             String sprintTarget,
             int notificationsCount,
@@ -221,15 +240,46 @@ public final class StudentDtos {
     public record MapItem(String id, String title, String status, String timestamp) {
     }
 
+    public record DuplicateCandidate(
+            UUID studentId,
+            String fullName,
+            String admissionNumber,
+            String grade,
+            StudentStatus status,
+            String matchedOn
+    ) {
+    }
+
+    public record ImportErrorRow(int rowNumber, String studentName, String reason) {
+    }
+
+    public record ImportStudentsResponse(
+            int totalRows,
+            int createdCount,
+            int skippedDuplicatesCount,
+            int errorCount,
+            List<StudentDto> createdStudents,
+            List<ImportErrorRow> errors
+    ) {
+    }
+
     public record StudentProfileResponse(
             StudentDto student,
             List<LinkedGuardianSummary> guardians,
             List<AuditRecorder.AuditLogView> lifecycleHistory,
             BatchTabSection batches,
             AttendanceTabSection attendance,
+            DailyStudyTabSection dailyStudy,
+            HomeworkTabSection homework,
             FeeTabSection fees,
             AcademicTabSection academics,
             CommunicationTabSection communications
+    ) {
+    }
+
+    public record HomeworkTabSection(
+            int totalCount,
+            List<MapItem> items
     ) {
     }
 }

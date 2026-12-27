@@ -1,6 +1,8 @@
 package com.tutorflow.academic.domain;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import com.tutorflow.common.domain.BaseTenantEntity;
@@ -9,6 +11,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * Per-student session update entry linked to a parent-facing WhatsApp notification.
@@ -53,6 +57,21 @@ public class SessionUpdateEntry extends BaseTenantEntity {
 
     @Column(name = "failure_reason", length = 500)
     private String failureReason;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "activities_json", nullable = false, columnDefinition = "jsonb")
+    private List<DailyStudyActivity> activities = new ArrayList<>();
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "verification_status", nullable = false, length = 24)
+    private DailyStudyVerificationStatus verificationStatus = DailyStudyVerificationStatus.VERIFIED;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "input_method", nullable = false, length = 24)
+    private DailyStudyInputMethod inputMethod = DailyStudyInputMethod.MANUAL;
+
+    @Column(name = "remarks", columnDefinition = "TEXT")
+    private String remarks;
 
     public UUID getSessionUpdateId() {
         return sessionUpdateId;
@@ -148,5 +167,37 @@ public class SessionUpdateEntry extends BaseTenantEntity {
 
     public void setFailureReason(String failureReason) {
         this.failureReason = failureReason;
+    }
+
+    public List<DailyStudyActivity> getActivities() {
+        return activities;
+    }
+
+    public void setActivities(List<DailyStudyActivity> activities) {
+        this.activities = activities != null ? activities : new ArrayList<>();
+    }
+
+    public DailyStudyVerificationStatus getVerificationStatus() {
+        return verificationStatus;
+    }
+
+    public void setVerificationStatus(DailyStudyVerificationStatus verificationStatus) {
+        this.verificationStatus = verificationStatus != null ? verificationStatus : DailyStudyVerificationStatus.VERIFIED;
+    }
+
+    public DailyStudyInputMethod getInputMethod() {
+        return inputMethod;
+    }
+
+    public void setInputMethod(DailyStudyInputMethod inputMethod) {
+        this.inputMethod = inputMethod != null ? inputMethod : DailyStudyInputMethod.MANUAL;
+    }
+
+    public String getRemarks() {
+        return remarks;
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
     }
 }

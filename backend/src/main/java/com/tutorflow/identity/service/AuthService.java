@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import com.tutorflow.audit.service.AuditRecorder;
 import com.tutorflow.common.config.AuthProperties;
+import com.tutorflow.common.config.SingleCentreProperties;
 import com.tutorflow.common.error.ApiException;
 import com.tutorflow.common.error.ErrorCode;
 import com.tutorflow.common.error.GlobalExceptionHandler;
@@ -39,6 +40,7 @@ import com.tutorflow.identity.security.UserAuthorityResolver;
 import com.tutorflow.tenant.domain.TenantStatus;
 import com.tutorflow.tenant.service.TenantProfileDto;
 import com.tutorflow.tenant.service.TenantService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,6 +71,7 @@ public class AuthService {
     private final AuditRecorder auditRecorder;
     private final AuthTokenDeliveryService tokenDeliveryService;
     private final AuthProperties authProperties;
+    private final SingleCentreProperties singleCentreProperties;
     private final Clock clock;
 
     public AuthService(
@@ -86,6 +89,7 @@ public class AuthService {
             AuditRecorder auditRecorder,
             AuthTokenDeliveryService tokenDeliveryService,
             AuthProperties authProperties,
+            ObjectProvider<SingleCentreProperties> singleCentrePropertiesProvider,
             Clock clock
     ) {
         this.tenantService = tenantService;
@@ -102,11 +106,20 @@ public class AuthService {
         this.auditRecorder = auditRecorder;
         this.tokenDeliveryService = tokenDeliveryService;
         this.authProperties = authProperties;
+        this.singleCentreProperties = singleCentrePropertiesProvider != null
+                ? singleCentrePropertiesProvider.getIfAvailable()
+                : null;
         this.clock = clock;
     }
 
     @Transactional
     public CentreRegistrationResponse registerCentre(RegisterCentreCommand cmd, String clientIp) {
+        if (singleCentreProperties != null && singleCentreProperties.enabled() && tenantService.countCentres() > 0) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT,
+                    "This workspace is configured for a single tuition centre. Ask the centre admin to add staff accounts."
+            );
+        }
         rateLimiterService.checkAndRecord(
                 "register:ip:" + normalizeIp(clientIp),
                 authProperties.rateLimit().registrationMaxAttempts(),

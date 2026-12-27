@@ -246,6 +246,10 @@ public class AttendanceService implements StudentAttendanceTabPort {
             }
             rec.setStatus(entry.status());
             rec.setRemarks(StringUtils.hasText(entry.remarks()) ? entry.remarks().trim() : null);
+            rec.setArrivalTime(StringUtils.hasText(entry.arrivalTime()) ? entry.arrivalTime().trim() : null);
+            rec.setDepartureTime(StringUtils.hasText(entry.departureTime()) ? entry.departureTime().trim() : null);
+            rec.setEarlyDeparture(Boolean.TRUE.equals(entry.earlyDeparture()));
+            rec.setLateArrival(Boolean.TRUE.equals(entry.lateArrival()) || entry.status() == AttendanceStatus.LATE);
             rec.setMarkedByUserId(ctx.userId());
             rec.setMarkedAt(now);
             rec.setFinalized(finalize);
@@ -258,15 +262,39 @@ public class AttendanceService implements StudentAttendanceTabPort {
 
         int absentOutboxEventsQueued = 0;
         if (finalize) {
-            List<OutboxEvent> absentEvents = new ArrayList<>();
+            List<OutboxEvent> outboxEvents = new ArrayList<>();
+            Map<UUID, StudentDtos.StudentBrief> studentBriefs = studentService.findStudentBriefs(
+                    savedRecords.stream().map(AttendanceRecord::getStudentId).toList()
+            );
+            String centreName = tenantService.getCurrentCentre().name();
             for (AttendanceRecord rec : savedRecords) {
                 if (rec.getStatus() == AttendanceStatus.ABSENT) {
-                    absentEvents.add(buildAbsentOutboxEvent(tenantId, updatedSession, rec));
+                    outboxEvents.add(buildAbsentOutboxEvent(tenantId, updatedSession, rec));
+                }
+                EntryCommand entryCmd = resolvedEntries.get(rec.getStudentId());
+                if (entryCmd != null
+                        && Boolean.TRUE.equals(entryCmd.notifyArrivalDeparture())
+                        && (StringUtils.hasText(rec.getArrivalTime()) || StringUtils.hasText(rec.getDepartureTime()))) {
+                    boolean alreadyQueued = outboxEventRepository
+                            .findByTenantIdAndAggregateTypeAndAggregateIdOrderByCreatedAtDesc(
+                                    tenantId, AGGREGATE_ATTENDANCE_RECORD, rec.getId().toString())
+                            .stream()
+                            .anyMatch(ev -> "WHATSAPP_NOTIFICATION_REQUESTED".equals(ev.getEventType()));
+                    if (!alreadyQueued) {
+                        String studentName = studentBriefs.containsKey(rec.getStudentId())
+                                ? studentBriefs.get(rec.getStudentId()).fullName()
+                                : "Student";
+                        outboxEvents.add(buildArrivalDepartureOutboxEvent(
+                                tenantId, updatedSession, rec, studentName, centreName
+                        ));
+                    }
                 }
             }
-            if (!absentEvents.isEmpty()) {
-                outboxEventRepository.saveAll(absentEvents);
-                absentOutboxEventsQueued = absentEvents.size();
+            if (!outboxEvents.isEmpty()) {
+                outboxEventRepository.saveAll(outboxEvents);
+                absentOutboxEventsQueued = (int) outboxEvents.stream()
+                        .filter(ev -> EVENT_ABSENT_FINALIZED.equals(ev.getEventType()))
+                        .count();
             }
         }
 
@@ -659,6 +687,10 @@ public class AttendanceService implements StudentAttendanceTabPort {
                     el.enrolledTo(),
                     rec != null ? rec.getStatus() : null,
                     rec != null ? rec.getRemarks() : null,
+                    rec != null ? rec.getArrivalTime() : null,
+                    rec != null ? rec.getDepartureTime() : null,
+                    rec != null && rec.isEarlyDeparture(),
+                    rec != null && rec.isLateArrival(),
                     rec != null && rec.isFinalized(),
                     rec != null ? rec.getVersion() : null,
                     rec != null ? rec.getMarkedAt() : null,
@@ -687,6 +719,10 @@ public class AttendanceService implements StudentAttendanceTabPort {
                             null,
                             rec.getStatus(),
                             rec.getRemarks(),
+                            rec.getArrivalTime(),
+                            rec.getDepartureTime(),
+                            rec.isEarlyDeparture(),
+                            rec.isLateArrival(),
                             rec.isFinalized(),
                             rec.getVersion(),
                             rec.getMarkedAt(),
@@ -886,7 +922,61 @@ public class AttendanceService implements StudentAttendanceTabPort {
     private record IdempotencyRequestFingerprint(UUID sessionId, SubmitAttendanceCommand cmd) {
     }
 
-    public record EntryCommand(UUID studentId, AttendanceStatus status, String remarks) {
+    private OutboxEvent buildArrivalDepartureOutboxEvent(
+            UUID tenantId,
+            ClassSession session,
+            AttendanceRecord record,
+            String studentName,
+            String centreName
+    ) {
+        String timingInfo = (StringUtils.hasText(record.getArrivalTime()) ? "Arrived: " + record.getArrivalTime() : "")
+                + (StringUtils.hasText(record.getArrivalTime()) && StringUtils.hasText(record.getDepartureTime()) ? ", " : "")
+                + (StringUtils.hasText(record.getDepartureTime()) ? "Departed: " + record.getDepartureTime() : "");
+        if (record.isLateArrival()) {
+            timingInfo += " (Late arrival)";
+        }
+        if (record.isEarlyDeparture()) {
+            timingInfo += " (Early departure)";
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("tenantId", tenantId.toString());
+        payload.put("studentId", record.getStudentId().toString());
+        payload.put("eventType", "ATTENDANCE_ARRIVAL_DEPARTURE");
+        payload.put("defaultTemplateCode", "ARRIVAL_DEPARTURE_V1");
+        payload.put("defaultTemplateName", "Arrival & Departure Update");
+        payload.put("defaultBodyTemplate", "Hello, {{1}} attendance timing on {{2}}: {{3}}. ({{4}})");
+        payload.put("params", List.of(
+                studentName,
+                session.getSessionDate().toString(),
+                timingInfo.trim(),
+                centreName
+        ));
+        payload.put("referenceType", AGGREGATE_ATTENDANCE_RECORD);
+        payload.put("referenceId", record.getId().toString());
+
+        OutboxEvent event = new OutboxEvent();
+        event.setTenantId(tenantId);
+        event.setAggregateType(AGGREGATE_ATTENDANCE_RECORD);
+        event.setAggregateId(record.getId().toString());
+        event.setEventType("WHATSAPP_NOTIFICATION_REQUESTED");
+        event.setStatus(OutboxStatus.PENDING);
+        event.setPayload(payload);
+        return event;
+    }
+
+    public record EntryCommand(
+            UUID studentId,
+            AttendanceStatus status,
+            String remarks,
+            String arrivalTime,
+            String departureTime,
+            Boolean earlyDeparture,
+            Boolean lateArrival,
+            Boolean notifyArrivalDeparture
+    ) {
+        public EntryCommand(UUID studentId, AttendanceStatus status, String remarks) {
+            this(studentId, status, remarks, null, null, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
+        }
     }
 
     public record SubmitAttendanceCommand(

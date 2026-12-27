@@ -6,6 +6,9 @@ import {
   BookOpen,
   CalendarDays,
   CheckCircle2,
+  ClipboardList,
+  Download,
+  FileText,
   Link2,
   MessageSquare,
   Phone,
@@ -18,6 +21,8 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../../shared/api/apiClient';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
+import { MonthlyReportsPanel } from '../reports/MonthlyReportsPanel';
+import { downloadDirectReport } from '../reports/reportsApi';
 import {
   type GuardianConsentStatus,
   type GuardianDto,
@@ -37,7 +42,15 @@ import {
   updateStudentGuardianLink,
 } from './studentsApi';
 
-type ProfileTab = 'guardians' | 'batches' | 'attendance' | 'fees' | 'academics' | 'communications';
+type ProfileTab =
+  | 'overview'
+  | 'attendance'
+  | 'daily-study'
+  | 'homework'
+  | 'academics'
+  | 'fees'
+  | 'monthly-reports'
+  | 'communications';
 
 const RELATIONSHIPS: GuardianRelationship[] = [
   'MOTHER',
@@ -72,7 +85,7 @@ export function StudentProfilePanel({
 }) {
   const [profile, setProfile] = useState<StudentProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<ProfileTab>('guardians');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   const [banner, setBanner] = useState<{ tone: 'present' | 'absent'; text: string } | null>(null);
 
   // Edit student state
@@ -526,12 +539,14 @@ export function StudentProfilePanel({
         <div role="tablist" aria-label="Student profile tabs" className="flex flex-wrap gap-1 border-b border-[var(--tf-border-subtle)] p-2">
           {(
             [
-              { id: 'guardians', label: `Guardians (${guardians.length})`, icon: Users },
-              { id: 'batches', label: 'Batches', icon: CalendarDays },
+              { id: 'overview', label: `Overview & Guardians (${guardians.length})`, icon: Users },
               { id: 'attendance', label: 'Attendance', icon: CheckCircle2 },
+              { id: 'daily-study', label: 'Daily Study', icon: ClipboardList },
+              { id: 'homework', label: 'Homework', icon: CalendarDays },
+              { id: 'academics', label: 'Examination Results', icon: BookOpen },
               { id: 'fees', label: 'Fees & Payments', icon: Wallet },
-              { id: 'academics', label: 'Academics', icon: BookOpen },
-              { id: 'communications', label: 'Communication & History', icon: MessageSquare },
+              { id: 'monthly-reports', label: 'Monthly Reports', icon: FileText },
+              { id: 'communications', label: 'Communication History', icon: MessageSquare },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -557,8 +572,47 @@ export function StudentProfilePanel({
         </div>
 
         <div className="p-6">
-          {activeTab === 'guardians' && (
-            <div className="space-y-4">
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid gap-3 sm:grid-cols-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs">
+                <div>
+                  <div className="text-[#64748B]">Education Board</div>
+                  <div className="mt-0.5 font-semibold text-[#0F172A]">{student.educationBoard || 'Not specified'}</div>
+                </div>
+                <div>
+                  <div className="text-[#64748B]">Preferred Language</div>
+                  <div className="mt-0.5 font-semibold text-[#0F172A]">{student.preferredLanguage || 'en'}</div>
+                </div>
+                <div>
+                  <div className="text-[#64748B]">Enrolled Batches</div>
+                  <div className="mt-0.5 font-semibold text-[#0F172A]">{batches.items.length}</div>
+                </div>
+                <div>
+                  <div className="text-[#64748B]">Alternative Contact</div>
+                  <div className="mt-0.5 font-mono font-semibold text-[#0F172A]">
+                    {student.alternativeContactNumber || '—'}
+                  </div>
+                </div>
+              </div>
+
+              {batches.items.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold text-[#0F172A]">Enrolled Batches ({batches.items.length})</h3>
+                  {batches.items.map((item) => (
+                    <div key={`${item.id}-${item.timestamp}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] p-3 text-sm">
+                      <div>
+                        <div className="font-semibold text-[var(--tf-text-primary)]">{item.title}</div>
+                        <div className="font-mono text-xs text-[var(--tf-text-secondary)]">{item.timestamp}</div>
+                      </div>
+                      <StatusBadge tone={item.status === 'ACTIVE' ? 'present' : item.status === 'TRANSFERRED' ? 'late' : 'neutral'}>
+                        {item.status}
+                      </StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">
                   Linked Parents & Guardians
@@ -747,35 +801,119 @@ export function StudentProfilePanel({
                   <p className="text-sm text-[var(--tf-text-muted)]">No guardians linked to this student yet.</p>
                 )}
               </div>
+              </div>
             </div>
           )}
 
-          {activeTab === 'batches' && (
-            <div className="space-y-3 text-sm text-[var(--tf-text-secondary)]">
-              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Enrolled Batches ({batches.items.length})</h2>
-              {batches.items.length === 0 ? (
-                <p>No batch enrollments recorded yet.</p>
-              ) : (
+          {activeTab === 'daily-study' && (
+            <div className="space-y-3 text-sm">
+              <h2 className="text-base font-semibold text-[#0F172A]">
+                Daily Study History ({profile.dailyStudy?.entriesCount ?? 0})
+              </h2>
+              {profile.dailyStudy && profile.dailyStudy.entries.length > 0 ? (
                 <div className="space-y-2">
-                  {batches.items.map((item) => (
-                    <div key={`${item.id}-${item.timestamp}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tf-border-subtle)] p-3">
+                  {profile.dailyStudy.entries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] p-3"
+                    >
                       <div>
-                        <div className="font-semibold text-[var(--tf-text-primary)]">{item.title}</div>
-                        <div className="font-mono text-xs text-[var(--tf-text-secondary)]">{item.timestamp}</div>
+                        <div className="font-medium text-[#0F172A]">{entry.title}</div>
+                        <div className="font-mono text-xs text-[#64748B]">{entry.timestamp}</div>
                       </div>
-                      <StatusBadge tone={item.status === 'ACTIVE' ? 'present' : item.status === 'TRANSFERRED' ? 'late' : 'neutral'}>
-                        {item.status}
+                      <StatusBadge tone={entry.status === 'SENT' ? 'present' : 'neutral'}>
+                        {entry.status}
                       </StatusBadge>
                     </div>
                   ))}
                 </div>
+              ) : (
+                <p className="text-xs text-[#64748B]">No daily study entries recorded for this student yet.</p>
               )}
+            </div>
+          )}
+
+          {activeTab === 'homework' && (
+            <div className="space-y-3 text-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-[#0F172A]">Homework Assignments</h2>
+                <span className="text-xs text-[#64748B]">
+                  {profile?.homework?.totalCount ?? 0} assignment(s)
+                </span>
+              </div>
+              {profile?.homework && profile.homework.items.length > 0 ? (
+                <div className="space-y-2">
+                  {profile.homework.items.map((hw) => (
+                    <div
+                      key={hw.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-semibold text-[#0F172A]">{hw.title}</span>
+                        <span className="ml-2 text-[#64748B] font-mono">{hw.timestamp}</span>
+                      </div>
+                      <StatusBadge
+                        tone={
+                          hw.status === 'COMPLETED'
+                            ? 'present'
+                            : hw.status === 'OVERDUE'
+                              ? 'absent'
+                              : 'late'
+                        }
+                      >
+                        {hw.status.replace('_', ' ')}
+                      </StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#64748B]">
+                  No homework records assigned to this student yet.
+                </p>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'monthly-reports' && (
+            <div className="space-y-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-[#0F172A]">Monthly Student Academic Report</h2>
+                  <p className="text-xs text-[#64748B]">
+                    Preview, customize next month goals, download Tamil-safe PDF, or send via WhatsApp.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void downloadDirectReport('STUDENT_INDIVIDUAL', 'PDF', {
+                      studentId: student.id,
+                    }).then(({ blob, filename }) => {
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = filename ?? `${student.admissionNumber}-report.pdf`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4338CA]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Download Student PDF
+                </button>
+              </div>
+              <MonthlyReportsPanel
+                studentOptions={[{ id: student.id, fullName: student.fullName, admissionNumber: student.admissionNumber }]}
+                batchOptions={[]}
+                fixedStudentId={student.id}
+              />
             </div>
           )}
 
           {activeTab === 'attendance' && (
             <div className="space-y-3 text-sm">
-              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Attendance Summary ({attendance.sprintTarget})</h2>
+              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Attendance Summary</h2>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-lg bg-[#DCFCE7] p-3 text-[#166534]"><div className="text-xs">Present</div><div className="text-lg font-bold">{attendance.presentCount}</div></div>
                 <div className="rounded-lg bg-[#FEE2E2] p-3 text-[#991B1B]"><div className="text-xs">Absent</div><div className="text-lg font-bold">{attendance.absentCount}</div></div>
@@ -814,7 +952,7 @@ export function StudentProfilePanel({
 
           {activeTab === 'fees' && (
             <div className="space-y-4 text-sm">
-              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Fee & Payment History ({fees.sprintTarget})</h2>
+              <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Fee & Payment History</h2>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="rounded-lg border border-[var(--tf-border-subtle)] p-3"><div className="text-xs text-[var(--tf-text-secondary)]">Total Billed</div><div className="font-mono text-lg font-bold">{fees.currencyCode} {fees.totalBilled.toFixed(2)}</div></div>
                 <div className="rounded-lg border border-[var(--tf-border-subtle)] p-3"><div className="text-xs text-[var(--tf-text-secondary)]">Total Paid</div><div className="font-mono text-lg font-bold">{fees.currencyCode} {fees.totalPaid.toFixed(2)}</div></div>
@@ -861,7 +999,7 @@ export function StudentProfilePanel({
             <div className="space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">
-                  Tests & Tutor Remarks ({academics.sprintTarget})
+                  Tests & Tutor Remarks
                 </h2>
                 <p className="mt-1 text-xs text-[var(--tf-text-secondary)]">
                   Recorded tests: {academics.testsCount} • Approved remarks: {academics.remarks.length}
@@ -906,7 +1044,7 @@ export function StudentProfilePanel({
             <div className="space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">
-                  Communication History ({communications.sprintTarget})
+                  Communication History
                 </h2>
                 <p className="mt-1 text-xs text-[var(--tf-text-secondary)]">
                   WhatsApp messages sent: {communications.notificationsCount}.

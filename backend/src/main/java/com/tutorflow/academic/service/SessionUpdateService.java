@@ -16,11 +16,16 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import com.tutorflow.academic.domain.DailyStudyActivity;
+import com.tutorflow.academic.domain.DailyStudyImport;
+import com.tutorflow.academic.domain.DailyStudyInputMethod;
+import com.tutorflow.academic.domain.DailyStudyVerificationStatus;
 import com.tutorflow.academic.domain.SessionUpdate;
 import com.tutorflow.academic.domain.SessionUpdateEntry;
 import com.tutorflow.academic.domain.SessionUpdateEntryStatus;
 import com.tutorflow.academic.domain.SessionUpdateMode;
 import com.tutorflow.academic.domain.SessionUpdateStatus;
+import com.tutorflow.academic.repository.DailyStudyImportRepository;
 import com.tutorflow.academic.repository.SessionUpdateEntryRepository;
 import com.tutorflow.academic.repository.SessionUpdateRepository;
 import com.tutorflow.attendance.domain.AttendanceRecord;
@@ -41,6 +46,7 @@ import com.tutorflow.student.domain.GuardianConsentStatus;
 import com.tutorflow.student.domain.GuardianStatus;
 import com.tutorflow.student.domain.StudentStatus;
 import com.tutorflow.student.service.GuardianService;
+import com.tutorflow.student.service.StudentDailyStudyTabPort;
 import com.tutorflow.student.service.StudentDtos;
 import com.tutorflow.student.service.StudentService;
 import com.tutorflow.tenant.service.TenantProfileDto;
@@ -59,7 +65,7 @@ import org.springframework.util.StringUtils;
  * delivering personalized WhatsApp updates to each parent in their preferred language (English/Tamil).
  */
 @Service
-public class SessionUpdateService {
+public class SessionUpdateService implements StudentDailyStudyTabPort {
 
     private static final String SESSION_UPDATE_TEMPLATE_CODE = "SESSION_UPDATE_V1";
     private static final String SESSION_UPDATE_BODY_EN =
@@ -67,7 +73,10 @@ public class SessionUpdateService {
 
     private final SessionUpdateRepository updateRepository;
     private final SessionUpdateEntryRepository entryRepository;
+    private final DailyStudyImportRepository importRepository;
     private final SessionImageExtractorService imageExtractorService;
+    private final DailyStudyMessageParserService messageParserService;
+    private final DailyStudyRegisterPdfExporter registerPdfExporter;
     private final BatchService batchService;
     private final StudentService studentService;
     private final GuardianService guardianService;
@@ -85,7 +94,10 @@ public class SessionUpdateService {
     public SessionUpdateService(
             SessionUpdateRepository updateRepository,
             SessionUpdateEntryRepository entryRepository,
+            DailyStudyImportRepository importRepository,
             SessionImageExtractorService imageExtractorService,
+            DailyStudyMessageParserService messageParserService,
+            DailyStudyRegisterPdfExporter registerPdfExporter,
             BatchService batchService,
             StudentService studentService,
             GuardianService guardianService,
@@ -101,7 +113,10 @@ public class SessionUpdateService {
     ) {
         this.updateRepository = updateRepository;
         this.entryRepository = entryRepository;
+        this.importRepository = importRepository;
         this.imageExtractorService = imageExtractorService;
+        this.messageParserService = messageParserService;
+        this.registerPdfExporter = registerPdfExporter;
         this.batchService = batchService;
         this.studentService = studentService;
         this.guardianService = guardianService;
@@ -212,10 +227,23 @@ public class SessionUpdateService {
             String mimeType,
             UUID batchId
     ) {
-        TenantContext ctx = requireContext();
-        UUID tenantId = ctx.tenantId();
         if (imageBytes == null || imageBytes.length == 0) {
             throw validationError("file", "Uploaded image file is empty.");
+        }
+        return extractFromUploadedPages(
+                List.of(new SessionImageExtractorService.UploadedPage(imageBytes, mimeType, "sheet", 1)),
+                batchId
+        );
+    }
+
+    public SessionImageExtractorService.ExtractionResult extractFromUploadedPages(
+            List<SessionImageExtractorService.UploadedPage> pages,
+            UUID batchId
+    ) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        if (pages == null || pages.isEmpty()) {
+            throw validationError("file", "At least one sheet image or PDF page is required.");
         }
 
         record ImageCandidateContext(
@@ -226,14 +254,25 @@ public class SessionUpdateService {
 
         ImageCandidateContext candidateCtx = readOnlyTxTemplate.execute(status -> {
             Set<UUID> preferredIds = Set.of();
+            Set<UUID> allowedIds = null;
             if (batchId != null) {
                 batchService.requireAccessibleBatch(tenantId, batchId);
                 preferredIds = batchService.findActiveEnrolledStudentIdsForBatch(tenantId, batchId);
+                allowedIds = preferredIds;
+            } else if (!ctx.hasPermission("ACADEMICS_MANAGE") && !ctx.hasPermission("STUDENT_VIEW_ALL")) {
+                List<UUID> assignedBatches = batchService.findAssignedBatchIdsForUser(tenantId, ctx.userId());
+                Set<UUID> collected = new LinkedHashSet<>();
+                for (UUID bId : assignedBatches) {
+                    collected.addAll(batchService.findActiveEnrolledStudentIdsForBatch(tenantId, bId));
+                }
+                allowedIds = collected;
             }
 
+            Set<UUID> finalAllowed = allowedIds;
             List<StudentService.ReportStudentBrief> allActive = studentService.findAllStudentsSummaryForTenant(tenantId)
                     .stream()
                     .filter(s -> s.status() == StudentStatus.ACTIVE)
+                    .filter(s -> finalAllowed == null || finalAllowed.contains(s.studentId()))
                     .toList();
 
             List<SessionImageExtractorService.StudentCandidate> candidates = new ArrayList<>(allActive.size());
@@ -251,12 +290,193 @@ public class SessionUpdateService {
             throw new IllegalStateException("Failed to load student candidates for image extraction.");
         }
 
-        return imageExtractorService.extractFromImage(
-                imageBytes,
-                mimeType,
+        SessionImageExtractorService.ExtractionResult extracted = imageExtractorService.extractFromPages(
+                pages,
                 candidateCtx.candidates(),
                 candidateCtx.preferredBatchStudentIds()
         );
+
+        String duplicateNotice = txTemplate.execute(status -> {
+            String dupWarning = null;
+            for (SessionImageExtractorService.UploadedPage p : pages) {
+                String sha = SessionImageExtractorService.computeSha256Hex(p.bytes());
+                var existingOpt = importRepository.findFirstByTenantIdAndFileSha256OrderByCreatedAtDesc(tenantId, sha);
+                if (existingOpt.isPresent() && dupWarning == null) {
+                    dupWarning = "Duplicate sheet detected (page " + p.pageNumber()
+                            + " matches a file already uploaded at " + existingOpt.get().getCreatedAt()
+                            + "). Verify rows carefully before sending.";
+                }
+                DailyStudyImport imp = new DailyStudyImport();
+                imp.setTenantId(tenantId);
+                imp.setBatchId(batchId);
+                imp.setUploadedByUserId(ctx.userId());
+                imp.setFileSha256(sha);
+                imp.setFileName(p.fileName());
+                imp.setMimeType(StringUtils.hasText(p.mimeType()) ? p.mimeType() : "image/jpeg");
+                imp.setFileSizeBytes(p.bytes().length);
+                imp.setPageNumber(p.pageNumber());
+                imp.setExtractionMode(extracted.extractionMode());
+                imp.setExtractedRowsCount(extracted.rows().size());
+                importRepository.save(imp);
+            }
+            return dupWarning;
+        });
+
+        return new SessionImageExtractorService.ExtractionResult(
+                extracted.extractionMode(),
+                extracted.warning(),
+                extracted.rows(),
+                extracted.pageCount(),
+                duplicateNotice != null,
+                duplicateNotice,
+                extracted.fileHashes()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportRegisterTemplatePdf(UUID batchId, LocalDate overrideDate) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        TenantProfileDto centre = tenantService.findSummary(tenantId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tuition centre not found."));
+        LocalDate effectiveDate = overrideDate != null ? overrideDate : todayInZone(centre.timezone());
+
+        String batchName = null;
+        List<DailyStudyRegisterPdfExporter.StudentRow> rosterRows = List.of();
+        if (batchId != null) {
+            Batch b = batchService.requireAccessibleBatch(tenantId, batchId);
+            batchName = b.getName();
+            Set<UUID> enrolled = batchService.findActiveEnrolledStudentIdsForBatch(tenantId, batchId);
+            Map<UUID, StudentDtos.StudentBrief> briefs = studentService.findStudentBriefsForTenant(tenantId, enrolled);
+            rosterRows = briefs.values().stream()
+                    .filter(s -> s.status() == StudentStatus.ACTIVE)
+                    .sorted((a, c) -> a.fullName().compareToIgnoreCase(c.fullName()))
+                    .map(s -> new DailyStudyRegisterPdfExporter.StudentRow(s.admissionNumber(), s.fullName()))
+                    .toList();
+        }
+        return registerPdfExporter.renderTemplatePdf(centre.name(), batchName, effectiveDate, rosterRows);
+    }
+
+    public DailyStudyDtos.ParseMessageResponseDto parseDailyStudyMessage(
+            String messageText,
+            UUID batchId,
+            LocalDate overrideDate,
+            String defaultSubject
+    ) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        LocalDate effectiveDate = readOnlyTxTemplate.execute(status -> {
+            TenantProfileDto centre = tenantService.getCurrentCentre();
+            return overrideDate != null ? overrideDate : todayInZone(centre.timezone());
+        });
+
+        record RosterContext(
+                Set<UUID> preferredBatchIds,
+                List<DailyStudyMessageParserService.AuthorizedStudentCandidate> candidates
+        ) {
+        }
+
+        RosterContext rosterCtx = readOnlyTxTemplate.execute(status -> {
+            Set<UUID> preferredIds = Set.of();
+            Set<UUID> allowedIds = null;
+            if (batchId != null) {
+                batchService.requireAccessibleBatch(tenantId, batchId);
+                preferredIds = batchService.findActiveEnrolledStudentIdsForBatch(tenantId, batchId);
+                allowedIds = preferredIds;
+            } else if (!ctx.hasPermission("ACADEMICS_MANAGE") && !ctx.hasPermission("STUDENT_VIEW_ALL")) {
+                List<UUID> assignedBatches = batchService.findAssignedBatchIdsForUser(tenantId, ctx.userId());
+                Set<UUID> collected = new LinkedHashSet<>();
+                for (UUID bId : assignedBatches) {
+                    collected.addAll(batchService.findActiveEnrolledStudentIdsForBatch(tenantId, bId));
+                }
+                allowedIds = collected;
+            }
+
+            Set<UUID> finalAllowed = allowedIds;
+            List<StudentService.ReportStudentBrief> allActive = studentService.findAllStudentsSummaryForTenant(tenantId)
+                    .stream()
+                    .filter(s -> s.status() == StudentStatus.ACTIVE)
+                    .filter(s -> finalAllowed == null || finalAllowed.contains(s.studentId()))
+                    .toList();
+
+            List<DailyStudyMessageParserService.AuthorizedStudentCandidate> cands = new ArrayList<>(allActive.size());
+            for (StudentService.ReportStudentBrief sb : allActive) {
+                cands.add(new DailyStudyMessageParserService.AuthorizedStudentCandidate(
+                        sb.studentId(),
+                        sb.fullName(),
+                        sb.admissionNumber(),
+                        resolvePreferredLanguageForStudent(tenantId, sb.studentId())
+                ));
+            }
+            return new RosterContext(preferredIds, cands);
+        });
+
+        if (rosterCtx == null) {
+            throw new IllegalStateException("Failed to load authorised student roster.");
+        }
+
+        return messageParserService.parseMessage(
+                messageText,
+                effectiveDate,
+                defaultSubject,
+                rosterCtx.candidates(),
+                rosterCtx.preferredBatchIds()
+        );
+    }
+
+    public DailyStudyDtos.AudioTranscriptionResponseDto transcribeDailyStudyAudio(
+            byte[] audioBytes,
+            String mimeType,
+            String languageHint
+    ) {
+        requireContext();
+        return messageParserService.transcribeAudio(audioBytes, mimeType, languageHint);
+    }
+
+    @Transactional(readOnly = true)
+    public List<DailyStudyDtos.ParentMessagePreviewDto> previewParentMessages(
+            LocalDate overrideDate,
+            List<DailyStudyDtos.ParentPreviewEntryCommand> entries
+    ) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        TenantProfileDto centre = tenantService.findSummary(tenantId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tuition centre not found."));
+        LocalDate effectiveDate = overrideDate != null ? overrideDate : todayInZone(centre.timezone());
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> studentIds = entries.stream()
+                .map(DailyStudyDtos.ParentPreviewEntryCommand::studentId)
+                .filter(id -> id != null)
+                .collect(Collectors.toSet());
+        Map<UUID, StudentDtos.StudentBrief> briefs = studentIds.isEmpty()
+                ? Map.of()
+                : studentService.findStudentBriefsForTenant(tenantId, studentIds);
+
+        List<DailyStudyDtos.ParentMessagePreviewDto> out = new ArrayList<>(entries.size());
+        for (DailyStudyDtos.ParentPreviewEntryCommand e : entries) {
+            StudentDtos.StudentBrief sb = e.studentId() != null ? briefs.get(e.studentId()) : null;
+            String name = StringUtils.hasText(e.studentName())
+                    ? e.studentName().trim()
+                    : (sb != null ? sb.fullName() : "Student");
+            String lang = StringUtils.hasText(e.preferredLanguage())
+                    ? e.preferredLanguage().trim()
+                    : (e.studentId() != null ? resolvePreferredLanguageForStudent(tenantId, e.studentId()) : "en");
+            String formatted = messageParserService.formatParentDailyStudyMessage(
+                    name,
+                    effectiveDate,
+                    lang,
+                    centre.name(),
+                    e.activities(),
+                    e.topics(),
+                    e.sessionCovered(),
+                    e.homework(),
+                    e.remarks()
+            );
+            out.add(new DailyStudyDtos.ParentMessagePreviewDto(e.studentId(), name, lang, formatted));
+        }
+        return out;
     }
 
     public SessionUpdateDto createAndDispatchBatchUpdate(BatchUpdateCommand cmd) {
@@ -320,7 +540,8 @@ public class SessionUpdateService {
                 homework,
                 taTopics,
                 taCovered,
-                entryCmds
+                entryCmds,
+                false
         );
     }
 
@@ -334,34 +555,49 @@ public class SessionUpdateService {
             batchService.requireAccessibleBatch(tenantId, cmd.batchId());
         }
         SessionUpdateMode mode = cmd.mode() != null ? cmd.mode() : SessionUpdateMode.STUDENT_WISE;
+        DailyStudyInputMethod defaultMethod = resolveDefaultInputMethod(mode);
 
         List<StudentEntryCommand> normalized = new ArrayList<>(cmd.entries().size());
         for (StudentEntryCommand e : cmd.entries()) {
             if (e.studentId() == null) {
                 throw validationError("entries", "Each entry must be matched to a student.");
             }
-            if (!StringUtils.hasText(e.topics()) || !StringUtils.hasText(e.sessionCovered())) {
-                throw validationError("entries", "Topics and session covered are required for each student.");
+            List<DailyStudyActivity> acts = e.activities() != null ? e.activities() : List.of();
+            String topics = StringUtils.hasText(e.topics())
+                    ? e.topics().trim()
+                    : (!acts.isEmpty() ? DailyStudyMessageParserService.buildSummaryTopics(acts) : "");
+            String covered = StringUtils.hasText(e.sessionCovered())
+                    ? e.sessionCovered().trim()
+                    : (!acts.isEmpty() ? DailyStudyMessageParserService.buildSummaryCovered(acts) : "");
+            if (!StringUtils.hasText(topics) || !StringUtils.hasText(covered)) {
+                throw validationError("entries", "Topics and session covered (or at least one structured activity) are required for each student.");
             }
             String taTopics = StringUtils.hasText(e.tamilTopics()) ? e.tamilTopics().trim() : null;
             String taCovered = StringUtils.hasText(e.tamilSessionCovered()) ? e.tamilSessionCovered().trim() : null;
-            if ("ta".equalsIgnoreCase(resolvePreferredLanguageForStudent(tenantId, e.studentId()))) {
+            if (!cmd.saveAsDraft() && "ta".equalsIgnoreCase(resolvePreferredLanguageForStudent(tenantId, e.studentId()))) {
                 if (!StringUtils.hasText(taTopics)) {
-                    taTopics = tamilTranslationService.translateToTamil(e.topics().trim());
+                    taTopics = tamilTranslationService.translateToTamil(topics);
                 }
                 if (!StringUtils.hasText(taCovered)) {
-                    taCovered = tamilTranslationService.translateToTamil(e.sessionCovered().trim());
+                    taCovered = tamilTranslationService.translateToTamil(covered);
                 }
             }
+            DailyStudyVerificationStatus verStatus = cmd.saveAsDraft()
+                    ? DailyStudyVerificationStatus.DRAFT
+                    : (e.verificationStatus() != null ? e.verificationStatus() : DailyStudyVerificationStatus.VERIFIED);
             normalized.add(new StudentEntryCommand(
                     e.studentId(),
                     StringUtils.hasText(e.extractedStudentName()) ? e.extractedStudentName().trim() : null,
-                    e.topics().trim(),
-                    e.sessionCovered().trim(),
+                    topics,
+                    covered,
                     StringUtils.hasText(e.homework()) ? e.homework().trim() : null,
                     taTopics,
                     taCovered,
-                    e.confidenceScore()
+                    e.confidenceScore(),
+                    acts,
+                    verStatus,
+                    e.inputMethod() != null ? e.inputMethod() : defaultMethod,
+                    StringUtils.hasText(e.remarks()) ? e.remarks().trim() : null
             ));
         }
 
@@ -377,8 +613,62 @@ public class SessionUpdateService {
                 normalized.getFirst().homework(),
                 normalized.getFirst().tamilTopics(),
                 normalized.getFirst().tamilSessionCovered(),
-                normalized
+                normalized,
+                cmd.saveAsDraft()
         );
+    }
+
+    public SessionUpdateDto dispatchDraftUpdate(UUID sessionUpdateId) {
+        TenantContext ctx = requireContext();
+        UUID tenantId = ctx.tenantId();
+        PreparedDispatch prepared = txTemplate.execute(status -> {
+            SessionUpdate header = updateRepository.findByIdAndTenantId(sessionUpdateId, tenantId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Daily study draft not found."));
+            if (header.getStatus() == SessionUpdateStatus.DISPATCHED) {
+                throw new ApiException(ErrorCode.CONFLICT, "This daily study update has already been sent to parents.");
+            }
+            TenantProfileDto centre = tenantService.findSummary(tenantId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Tuition centre not found."));
+            String batchLabel = header.getBatchId() != null
+                    ? batchService.findBatchNamesByIds(tenantId, List.of(header.getBatchId())).getOrDefault(header.getBatchId(), "Class Session")
+                    : "Class Session";
+            List<SessionUpdateEntry> entries = entryRepository
+                    .findByTenantIdAndSessionUpdateIdOrderByCreatedAtAsc(tenantId, header.getId());
+            Set<UUID> studentIds = entries.stream().map(SessionUpdateEntry::getStudentId).collect(Collectors.toSet());
+            Map<UUID, StudentDtos.StudentBrief> briefs = studentService.findStudentBriefsForTenant(tenantId, studentIds);
+
+            List<QueuedEntryWork> queuedWork = new ArrayList<>(entries.size());
+            for (SessionUpdateEntry entry : entries) {
+                if (entry.getDeliveryStatus() == SessionUpdateEntryStatus.SENT) {
+                    continue;
+                }
+                entry.setVerificationStatus(DailyStudyVerificationStatus.VERIFIED);
+                entry.setDeliveryStatus(SessionUpdateEntryStatus.QUEUED);
+                if ("ta".equalsIgnoreCase(resolvePreferredLanguageForStudent(tenantId, entry.getStudentId()))) {
+                    if (!StringUtils.hasText(entry.getTamilTopics())) {
+                        entry.setTamilTopics(tamilTranslationService.translateToTamil(entry.getTopics()));
+                    }
+                    if (!StringUtils.hasText(entry.getTamilSessionCovered())) {
+                        entry.setTamilSessionCovered(tamilTranslationService.translateToTamil(entry.getSessionCovered()));
+                    }
+                }
+                entryRepository.saveAndFlush(entry);
+
+                String studentName = briefs.containsKey(entry.getStudentId())
+                        ? briefs.get(entry.getStudentId()).fullName()
+                        : "Student";
+                UUID outboxId = enqueueEntryNotification(
+                        tenantId, centre.name(), batchLabel, header.getUpdateDate(),
+                        studentName, entry
+                );
+                queuedWork.add(new QueuedEntryWork(entry.getId(), outboxId));
+            }
+            return new PreparedDispatch(header.getId(), queuedWork);
+        });
+        if (prepared == null) {
+            throw new IllegalStateException("Failed to prepare draft dispatch.");
+        }
+        return finishDispatch(tenantId, ctx.userId(), prepared);
     }
 
     public TamilPreviewDto previewTamil(String topics, String sessionCovered, String homework) {
@@ -434,7 +724,8 @@ public class SessionUpdateService {
             String defaultHomework,
             String defaultTamilTopics,
             String defaultTamilSummary,
-            List<StudentEntryCommand> entryCmds
+            List<StudentEntryCommand> entryCmds,
+            boolean saveAsDraft
     ) {
         PreparedDispatch prepared = txTemplate.execute(status -> {
             TenantProfileDto centre = tenantService.findSummary(tenantId)
@@ -478,6 +769,7 @@ public class SessionUpdateService {
             SessionUpdate savedHeader = updateRepository.saveAndFlush(header);
 
             List<QueuedEntryWork> queuedWork = new ArrayList<>(entryCmds.size());
+            DailyStudyInputMethod defaultMethod = resolveDefaultInputMethod(mode);
             for (StudentEntryCommand ec : entryCmds) {
                 SessionUpdateEntry entry = new SessionUpdateEntry();
                 entry.setTenantId(tenantId);
@@ -490,48 +782,34 @@ public class SessionUpdateService {
                 entry.setTamilTopics(ec.tamilTopics());
                 entry.setTamilSessionCovered(ec.tamilSessionCovered());
                 entry.setConfidenceScore(ec.confidenceScore());
-                entry.setDeliveryStatus(SessionUpdateEntryStatus.QUEUED);
+                entry.setActivities(ec.activities() != null ? ec.activities() : List.of());
+                entry.setVerificationStatus(saveAsDraft
+                        ? DailyStudyVerificationStatus.DRAFT
+                        : (ec.verificationStatus() != null ? ec.verificationStatus() : DailyStudyVerificationStatus.VERIFIED));
+                entry.setInputMethod(ec.inputMethod() != null ? ec.inputMethod() : defaultMethod);
+                entry.setRemarks(ec.remarks());
+                entry.setDeliveryStatus(saveAsDraft ? SessionUpdateEntryStatus.PENDING : SessionUpdateEntryStatus.QUEUED);
                 SessionUpdateEntry savedEntry = entryRepository.saveAndFlush(entry);
 
-                String studentName = briefs.get(ec.studentId()).fullName();
-                String hwEn = StringUtils.hasText(ec.homework()) ? " Homework: " + ec.homework() : "";
-                String hwTa = StringUtils.hasText(ec.homework())
-                        ? " வீட்டுப்பாடம்: " + tamilTranslationService.translateToTamil(ec.homework())
-                        : "";
+                if (!saveAsDraft) {
+                    String studentName = briefs.get(ec.studentId()).fullName();
+                    UUID outboxId = enqueueEntryNotification(
+                            tenantId, centre.name(), batchLabel, updateDate, studentName, savedEntry
+                    );
+                    queuedWork.add(new QueuedEntryWork(savedEntry.getId(), outboxId));
+                }
+            }
 
-                List<String> enParams = List.of(
-                        studentName,
-                        batchLabel,
-                        updateDate.toString(),
-                        ec.topics(),
-                        ec.sessionCovered(),
-                        hwEn,
-                        centre.name()
-                );
-                List<String> taParams = List.of(
-                        studentName,
-                        batchLabel,
-                        updateDate.toString(),
-                        StringUtils.hasText(ec.tamilTopics()) ? ec.tamilTopics() : ec.topics(),
-                        StringUtils.hasText(ec.tamilSessionCovered()) ? ec.tamilSessionCovered() : ec.sessionCovered(),
-                        hwTa,
-                        centre.name()
-                );
-
-                UUID outboxId = notificationService.enqueueStudentWhatsApp(new NotificationService.EnqueueWhatsAppCommand(
+            if (saveAsDraft) {
+                auditRecorder.record(
                         tenantId,
-                        ec.studentId(),
-                        NotificationService.EVENT_SESSION_UPDATE,
-                        NotificationService.EVENT_SESSION_UPDATE,
-                        SESSION_UPDATE_TEMPLATE_CODE,
-                        "End-of-Session Parent Update",
-                        SESSION_UPDATE_BODY_EN,
-                        enParams,
-                        taParams,
+                        actorUserId,
+                        "SESSION_UPDATE_DRAFT_SAVED",
                         "SESSION_UPDATE",
-                        savedEntry.getId()
-                ));
-                queuedWork.add(new QueuedEntryWork(savedEntry.getId(), outboxId));
+                        savedHeader.getId().toString(),
+                        null,
+                        Map.of("mode", mode.name(), "entriesCount", entryCmds.size())
+                );
             }
 
             return new PreparedDispatch(savedHeader.getId(), queuedWork);
@@ -541,6 +819,75 @@ public class SessionUpdateService {
             throw new IllegalStateException("Failed to prepare session update dispatch.");
         }
 
+        if (saveAsDraft) {
+            return readOnlyTxTemplate.execute(status -> {
+                SessionUpdate header = updateRepository.findByIdAndTenantId(prepared.updateId(), tenantId).orElseThrow();
+                List<SessionUpdateEntry> entries = entryRepository
+                        .findByTenantIdAndSessionUpdateIdOrderByCreatedAtAsc(tenantId, header.getId());
+                Map<UUID, String> batchNames = header.getBatchId() != null
+                        ? batchService.findBatchNamesByIds(tenantId, List.of(header.getBatchId()))
+                        : Map.of();
+                Set<UUID> studentIds = entries.stream().map(SessionUpdateEntry::getStudentId).collect(Collectors.toSet());
+                Map<UUID, StudentDtos.StudentBrief> students = studentService.findStudentBriefsForTenant(tenantId, studentIds);
+                return toDto(header, entries, batchNames, students);
+            });
+        }
+
+        return finishDispatch(tenantId, actorUserId, prepared);
+    }
+
+    private UUID enqueueEntryNotification(
+            UUID tenantId,
+            String centreName,
+            String batchLabel,
+            LocalDate updateDate,
+            String studentName,
+            SessionUpdateEntry savedEntry
+    ) {
+        String remarkSuffixEn = StringUtils.hasText(savedEntry.getRemarks()) ? " Remarks: " + savedEntry.getRemarks().trim() : "";
+        String remarkSuffixTa = StringUtils.hasText(savedEntry.getRemarks())
+                ? " குறிப்பு: " + tamilTranslationService.translateToTamil(savedEntry.getRemarks().trim())
+                : "";
+        String hwEn = (StringUtils.hasText(savedEntry.getHomework()) ? " Homework: " + savedEntry.getHomework().trim() : "") + remarkSuffixEn;
+        String hwTa = (StringUtils.hasText(savedEntry.getHomework())
+                ? " வீட்டுப்பாடம்: " + tamilTranslationService.translateToTamil(savedEntry.getHomework().trim())
+                : "") + remarkSuffixTa;
+
+        List<String> enParams = List.of(
+                studentName,
+                batchLabel,
+                updateDate.toString(),
+                savedEntry.getTopics(),
+                savedEntry.getSessionCovered(),
+                hwEn,
+                centreName
+        );
+        List<String> taParams = List.of(
+                studentName,
+                batchLabel,
+                updateDate.toString(),
+                StringUtils.hasText(savedEntry.getTamilTopics()) ? savedEntry.getTamilTopics() : savedEntry.getTopics(),
+                StringUtils.hasText(savedEntry.getTamilSessionCovered()) ? savedEntry.getTamilSessionCovered() : savedEntry.getSessionCovered(),
+                hwTa,
+                centreName
+        );
+
+        return notificationService.enqueueStudentWhatsApp(new NotificationService.EnqueueWhatsAppCommand(
+                tenantId,
+                savedEntry.getStudentId(),
+                NotificationService.EVENT_SESSION_UPDATE,
+                NotificationService.EVENT_SESSION_UPDATE,
+                SESSION_UPDATE_TEMPLATE_CODE,
+                "End-of-Session Parent Update",
+                SESSION_UPDATE_BODY_EN,
+                enParams,
+                taParams,
+                "SESSION_UPDATE",
+                savedEntry.getId()
+        ));
+    }
+
+    private SessionUpdateDto finishDispatch(UUID tenantId, UUID actorUserId, PreparedDispatch prepared) {
         Map<UUID, NotificationWorkerService.ImmediateDispatchResult> dispatchResults = new LinkedHashMap<>();
         for (QueuedEntryWork w : prepared.work()) {
             dispatchResults.put(w.entryId(), workerService.processOutboxEventAndDeliverNow(w.outboxId()));
@@ -568,14 +915,14 @@ public class SessionUpdateService {
                         failedCount++;
                     }
                     entryRepository.save(entry);
+                } else if (entry.getDeliveryStatus() == SessionUpdateEntryStatus.SENT) {
+                    sentCount++;
                 }
             }
 
             header.setSentCount(sentCount);
             header.setFailedCount(failedCount);
-            header.setStatus(failedCount > 0 && sentCount == 0
-                    ? SessionUpdateStatus.PARTIALLY_DISPATCHED
-                    : (failedCount > 0 ? SessionUpdateStatus.PARTIALLY_DISPATCHED : SessionUpdateStatus.DISPATCHED));
+            header.setStatus(failedCount > 0 ? SessionUpdateStatus.PARTIALLY_DISPATCHED : SessionUpdateStatus.DISPATCHED);
             SessionUpdate savedHeader = updateRepository.save(header);
 
             auditRecorder.record(
@@ -600,6 +947,16 @@ public class SessionUpdateService {
             Map<UUID, StudentDtos.StudentBrief> students = studentService.findStudentBriefsForTenant(tenantId, studentIds);
             return toDto(savedHeader, entries, batchNames, students);
         });
+    }
+
+    private static DailyStudyInputMethod resolveDefaultInputMethod(SessionUpdateMode mode) {
+        if (mode == null) return DailyStudyInputMethod.MANUAL;
+        return switch (mode) {
+            case MESSAGE_NLP -> DailyStudyInputMethod.MESSAGE;
+            case IMAGE_SHEET -> DailyStudyInputMethod.SCANNER;
+            case VOICE -> DailyStudyInputMethod.VOICE;
+            case BATCH_WISE, STUDENT_WISE -> DailyStudyInputMethod.MANUAL;
+        };
     }
 
     private String resolvePreferredLanguageForStudent(UUID tenantId, UUID studentId) {
@@ -645,7 +1002,11 @@ public class SessionUpdateService {
                             e.getConfidenceScore(),
                             e.getDeliveryStatus(),
                             e.getNotificationId(),
-                            e.getFailureReason()
+                            e.getFailureReason(),
+                            e.getActivities(),
+                            e.getVerificationStatus(),
+                            e.getInputMethod(),
+                            e.getRemarks()
                     );
                 })
                 .toList();
@@ -713,8 +1074,25 @@ public class SessionUpdateService {
             String homework,
             String tamilTopics,
             String tamilSessionCovered,
-            BigDecimal confidenceScore
+            BigDecimal confidenceScore,
+            List<DailyStudyActivity> activities,
+            DailyStudyVerificationStatus verificationStatus,
+            DailyStudyInputMethod inputMethod,
+            String remarks
     ) {
+        public StudentEntryCommand(
+                UUID studentId,
+                String extractedStudentName,
+                String topics,
+                String sessionCovered,
+                String homework,
+                String tamilTopics,
+                String tamilSessionCovered,
+                BigDecimal confidenceScore
+        ) {
+            this(studentId, extractedStudentName, topics, sessionCovered, homework,
+                    tamilTopics, tamilSessionCovered, confidenceScore, null, null, null, null);
+        }
     }
 
     public record StudentUpdatesCommand(
@@ -722,8 +1100,48 @@ public class SessionUpdateService {
             UUID classSessionId,
             LocalDate updateDate,
             SessionUpdateMode mode,
-            List<StudentEntryCommand> entries
+            List<StudentEntryCommand> entries,
+            boolean saveAsDraft
     ) {
+        public StudentUpdatesCommand(
+                UUID batchId,
+                UUID classSessionId,
+                LocalDate updateDate,
+                SessionUpdateMode mode,
+                List<StudentEntryCommand> entries
+        ) {
+            this(batchId, classSessionId, updateDate, mode, entries, false);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public StudentDtos.DailyStudyTabSection buildDailyStudyTabForStudent(UUID tenantId, UUID studentId) {
+        List<SessionUpdateEntry> entries = entryRepository
+                .findTop50ByTenantIdAndStudentIdOrderByCreatedAtDesc(tenantId, studentId);
+        if (entries.isEmpty()) {
+            return new StudentDtos.DailyStudyTabSection(0, List.of());
+        }
+        Set<UUID> updateIds = entries.stream()
+                .map(SessionUpdateEntry::getSessionUpdateId)
+                .collect(Collectors.toSet());
+        Map<UUID, LocalDate> updateDates = updateRepository.findAllById(updateIds).stream()
+                .collect(Collectors.toMap(SessionUpdate::getId, SessionUpdate::getUpdateDate));
+
+        List<StudentDtos.MapItem> items = entries.stream()
+                .map(e -> {
+                    LocalDate date = updateDates.get(e.getSessionUpdateId());
+                    String title = e.getTopics() + " — " + e.getSessionCovered();
+                    String ts = date != null ? date.toString() : e.getCreatedAt().toString();
+                    return new StudentDtos.MapItem(
+                            e.getId().toString(),
+                            title,
+                            e.getDeliveryStatus().name(),
+                            ts
+                    );
+                })
+                .toList();
+        return new StudentDtos.DailyStudyTabSection(items.size(), items);
     }
 
     public record TodaySessionSummary(
@@ -767,7 +1185,11 @@ public class SessionUpdateService {
             BigDecimal confidenceScore,
             SessionUpdateEntryStatus deliveryStatus,
             UUID notificationId,
-            String failureReason
+            String failureReason,
+            List<DailyStudyActivity> activities,
+            DailyStudyVerificationStatus verificationStatus,
+            DailyStudyInputMethod inputMethod,
+            String remarks
     ) {
     }
 

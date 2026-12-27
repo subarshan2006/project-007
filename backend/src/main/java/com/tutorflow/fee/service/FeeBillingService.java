@@ -43,7 +43,9 @@ import com.tutorflow.fee.repository.FeeStructureRepository;
 import com.tutorflow.fee.repository.InvoiceItemRepository;
 import com.tutorflow.fee.repository.PaymentAdjustmentRepository;
 import com.tutorflow.fee.repository.StudentFeeDiscountRepository;
+import com.tutorflow.notification.service.ChatbotFeePort;
 import com.tutorflow.student.service.StudentDtos;
+import com.tutorflow.student.service.StudentFeeFilterPort;
 import com.tutorflow.student.service.StudentFeeRegistrationPort;
 import com.tutorflow.student.service.StudentFeeTabPort;
 import com.tutorflow.student.service.StudentService;
@@ -67,7 +69,7 @@ import org.springframework.util.StringUtils;
  * and Student Profile / Dashboard fee read models.
  */
 @Service
-public class FeeBillingService implements StudentFeeTabPort, StudentFeeRegistrationPort {
+public class FeeBillingService implements StudentFeeTabPort, StudentFeeRegistrationPort, StudentFeeFilterPort, ChatbotFeePort {
 
     private static final BigDecimal HUNDRED = new BigDecimal("100.00");
 
@@ -943,6 +945,44 @@ public class FeeBillingService implements StudentFeeTabPort, StudentFeeRegistrat
         return new FeeDtos.FeeDashboardSummary(pending.size(), overdueTotal.setScale(2, RoundingMode.HALF_UP).toPlainString());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> findStudentIdsByFeeStatus(UUID tenantId, String feeStatus) {
+        if (tenantId == null || !StringUtils.hasText(feeStatus)) {
+            return Set.of();
+        }
+        String norm = feeStatus.trim().toUpperCase(Locale.ROOT);
+        List<FeeInvoice> all = invoiceRepository.findByTenantIdOrderByIssueDateDescCreatedAtDesc(tenantId);
+        if ("OVERDUE".equals(norm)) {
+            return all.stream()
+                    .filter(inv -> inv.getStatus() == InvoiceStatus.OVERDUE)
+                    .map(FeeInvoice::getStudentId)
+                    .collect(Collectors.toSet());
+        }
+        if ("UNPAID".equals(norm)) {
+            return all.stream()
+                    .filter(inv -> inv.getStatus() == InvoiceStatus.ISSUED
+                            || inv.getStatus() == InvoiceStatus.PARTIALLY_PAID
+                            || inv.getStatus() == InvoiceStatus.OVERDUE)
+                    .map(FeeInvoice::getStudentId)
+                    .collect(Collectors.toSet());
+        }
+        if ("PAID".equals(norm)) {
+            Set<UUID> withUnpaid = all.stream()
+                    .filter(inv -> inv.getStatus() == InvoiceStatus.ISSUED
+                            || inv.getStatus() == InvoiceStatus.PARTIALLY_PAID
+                            || inv.getStatus() == InvoiceStatus.OVERDUE)
+                    .map(FeeInvoice::getStudentId)
+                    .collect(Collectors.toSet());
+            return all.stream()
+                    .filter(inv -> inv.getStatus() == InvoiceStatus.PAID || inv.getStatus() == InvoiceStatus.WAIVED)
+                    .map(FeeInvoice::getStudentId)
+                    .filter(id -> !withUnpaid.contains(id))
+                    .collect(Collectors.toSet());
+        }
+        return Set.of();
+    }
+
     // --- Private Billing Calculation Helpers ---
 
     private List<PendingLineItem> computeStudentMonthlyLines(
@@ -1293,6 +1333,31 @@ public class FeeBillingService implements StudentFeeTabPort, StudentFeeRegistrat
             Integer lateFeeGraceDays,
             Boolean active
     ) {
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String summarizeStudentFees(UUID tenantId, UUID studentId, String preferredLanguage) {
+        List<FeeInvoice> invoices = invoiceRepository
+                .findByTenantIdAndStudentIdOrderByIssueDateDescCreatedAtDesc(tenantId, studentId);
+        if (invoices.isEmpty()) {
+            return "ta".equalsIgnoreCase(preferredLanguage)
+                    ? "நிலுவை கட்டண ரசீதுகள் எதுவும் இல்லை."
+                    : "No fee invoices found.";
+        }
+        BigDecimal totalPending = invoices.stream()
+                .filter(i -> i.getStatus() != InvoiceStatus.VOID && i.getStatus() != InvoiceStatus.WAIVED)
+                .map(FeeInvoice::getBalanceAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        FeeInvoice latest = invoices.getFirst();
+        if ("ta".equalsIgnoreCase(preferredLanguage)) {
+            return "மொத்த நிலுவை: " + latest.getCurrencyCode() + " " + totalPending
+                    + ". சமீபத்திய பில் (" + latest.getBillingMonth() + "): நிலை " + latest.getStatus()
+                    + ", கடைசி தேதி " + latest.getDueDate() + ".";
+        }
+        return "Total Pending Balance: " + latest.getCurrencyCode() + " " + totalPending
+                + ". Latest (" + latest.getBillingMonth() + "): Status " + latest.getStatus()
+                + ", Due " + latest.getDueDate() + ".";
     }
 
     public record CreateDiscountCommand(

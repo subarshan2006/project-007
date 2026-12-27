@@ -1,42 +1,53 @@
 :root {
-  /* Shell & Brand Blues */
-  --tf-navy-900: #0F2744;
-  --tf-navy-850: #132F4C;
-  --tf-navy-800: #1E3A5F;
-  --tf-blue-700: #1D4ED8;
-  --tf-blue-600: #2563EB;
-  --tf-blue-500: #3B82F6;
-  --tf-blue-200: #BFDBFE;
-  --tf-blue-100: #DBEAFE;
-  --tf-blue-50: #EFF6FF;
+  /* Phase 4 Design System — Indigo & Slate */
+  --tf-primary: #4F46E5;
+  --tf-primary-hover: #4338CA;
+  --tf-primary-soft: #EEF2FF;
+  --tf-primary-ring: rgba(79, 70, 229, 0.25);
 
-  /* Tutor Mode Cerulean Blues */
-  --tf-sky-800: #075985;
-  --tf-sky-700: #0369A1;
-  --tf-sky-600: #0284C7;
-  --tf-sky-100: #E0F2FE;
-  --tf-sky-50: #F0F9FF;
-
-  /* Cool Slate Neutrals */
   --tf-bg-canvas: #F8FAFC;
   --tf-bg-surface: #FFFFFF;
   --tf-bg-subtle: #F1F5F9;
-  --tf-border-subtle: #E2E8F0;
-  --tf-border-input: #CBD5E1;
+
   --tf-text-primary: #0F172A;
-  --tf-text-secondary: #475569;
+  --tf-text-secondary: #64748B;
   --tf-text-muted: #64748B;
 
-  /* Mode-scoped defaults (Admin Mode default) */
-  --tf-mode-primary: var(--tf-blue-600);
-  --tf-mode-primary-hover: var(--tf-blue-700);
-  --tf-mode-tint: var(--tf-blue-50);
-  --tf-mode-ring: rgba(37, 99, 235, 0.35);
+  --tf-border-subtle: #E2E8F0;
+  --tf-border-input: #CBD5E1;
+
+  --tf-success: #16A34A;
+  --tf-warning: #D97706;
+  --tf-danger: #DC2626;
+
+  /* Backward-compatible semantic aliases mapped to the Indigo/Slate system */
+  --tf-navy-900: #0F172A;
+  --tf-navy-850: #1E293B;
+  --tf-navy-800: #1E1B4B;
+  --tf-blue-700: #4338CA;
+  --tf-blue-600: #4F46E5;
+  --tf-blue-500: #6366F1;
+  --tf-blue-200: #C7D2FE;
+  --tf-blue-100: #E0E7FF;
+  --tf-blue-50: #EEF2FF;
+
+  /* Tutor Mode Accent (Clean Indigo-Teal distinction without clashing) */
+  --tf-sky-800: #3730A3;
+  --tf-sky-700: #4F46E5;
+  --tf-sky-600: #6366F1;
+  --tf-sky-100: #E0E7FF;
+  --tf-sky-50: #EEF2FF;
+
+  /* Mode-scoped defaults */
+  --tf-mode-primary: var(--tf-primary);
+  --tf-mode-primary-hover: var(--tf-primary-hover);
+  --tf-mode-tint: var(--tf-primary-soft);
+  --tf-mode-ring: var(--tf-primary-ring);
 }
 
 [data-mode="tutor"] {
-  --tf-mode-primary: var(--tf-sky-700);
-  --tf-mode-primary-hover: var(--tf-sky-800);
-  --tf-mode-tint: var(--tf-sky-50);
-  --tf-mode-ring: rgba(3, 105, 161, 0.35);
+  --tf-mode-primary: #4F46E5;
+  --tf-mode-primary-hover: #4338CA;
+  --tf-mode-tint: #EEF2FF;
+  --tf-mode-ring: rgba(79, 70, 229, 0.25);
 }

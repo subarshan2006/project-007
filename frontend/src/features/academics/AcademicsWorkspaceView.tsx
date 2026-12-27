@@ -6,13 +6,12 @@ import {
   ClipboardCheck,
   Megaphone,
   Send,
-  ShieldAlert,
-  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import { ApiError } from '../../shared/api/apiClient';
 import { useAuth } from '../../shared/auth/AuthContext';
 import { useWorkspaceMode } from '../../shared/theme/ModeContext';
+import { EarlyWarningAlertsWidget } from './EarlyWarningAlertsWidget';
 import {
   type AcademicAnalyticsDto,
   type AnnouncementCategory,
@@ -26,7 +25,6 @@ import {
   dispatchDueAnnouncements,
   type EnrollmentOption,
   evaluateReminders,
-  generateAiDraftRemark,
   getAcademicAnalytics,
   type GradingPolicy,
   listAcademicBatchOptions,
@@ -51,7 +49,7 @@ import {
   type TutorRemarkDto,
 } from './academicsApi';
 
-type AcademicTab = 'TESTS' | 'ANALYTICS_AI' | 'ANNOUNCEMENTS';
+type AcademicTab = 'TESTS' | 'ANALYTICS_REMARKS' | 'ANNOUNCEMENTS' | 'ALERTS';
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -103,11 +101,10 @@ export function AcademicsWorkspaceView() {
   const [passingMarks, setPassingMarks] = useState<string>('20');
   const [gradingPolicy, setGradingPolicy] = useState<GradingPolicy>('PERCENTAGE');
 
-  // Analytics & Remarks / AI
+  // Analytics & Remarks
   const [analytics, setAnalytics] = useState<AcademicAnalyticsDto | null>(null);
   const [remarks, setRemarks] = useState<TutorRemarkDto[]>([]);
   const [manualRemarkText, setManualRemarkText] = useState<string>('');
-  const [aiRejectionReason, setAiRejectionReason] = useState<string>('');
 
   // Announcements & Reminders
   const [announcements, setAnnouncements] = useState<AnnouncementDto[]>([]);
@@ -201,7 +198,7 @@ export function AcademicsWorkspaceView() {
   }, [selectedTest]);
 
   useEffect(() => {
-    if (activeTab === 'ANALYTICS_AI') {
+    if (activeTab === 'ANALYTICS_REMARKS') {
       void Promise.all([
         getAcademicAnalytics(selectedBatchId || undefined),
         listRemarks(selectedStudentId || undefined),
@@ -211,7 +208,7 @@ export function AcademicsWorkspaceView() {
           setRemarks(rem);
         })
         .catch((err) =>
-          setErrorMessage(err instanceof ApiError ? err.message : 'Unable to load analytics & remarks.')
+          setErrorMessage(err instanceof ApiError ? err.message : 'Unable to load progress & remarks.')
         );
     } else if (activeTab === 'ANNOUNCEMENTS') {
       void Promise.all([listAnnouncements(), listScheduledReminders()])
@@ -317,26 +314,6 @@ export function AcademicsWorkspaceView() {
     }
   };
 
-  const handleGenerateAiDraft = async () => {
-    if (!selectedStudentId) return;
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      const draft = await generateAiDraftRemark({
-        studentId: selectedStudentId,
-        batchId: selectedBatchId || undefined,
-      });
-      setRemarks((prev) => [draft, ...prev]);
-      setStatusMessage(
-        draft.aiInsufficientData
-          ? 'Generated AI Draft with Insufficient-Data Warning (human review required).'
-          : 'Generated AI Summary Draft (held for human approval before parent delivery).'
-      );
-    } catch (err) {
-      setErrorMessage(err instanceof ApiError ? err.message : 'Unable to generate AI summary draft.');
-    }
-  };
-
   const handleCreateManualRemark = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudentId || !manualRemarkText.trim()) return;
@@ -361,11 +338,10 @@ export function AcademicsWorkspaceView() {
     try {
       const updated = await reviewRemark(remarkId, {
         approve,
-        rejectionReason: !approve ? aiRejectionReason || 'Needs manual correction' : undefined,
+        rejectionReason: !approve ? 'Rejected by reviewer' : undefined,
       });
       setRemarks((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      setAiRejectionReason('');
-      setStatusMessage(approve ? 'Remark approved for parent visibility.' : 'AI draft rejected.');
+      setStatusMessage(approve ? 'Remark approved for parent visibility.' : 'Remark rejected.');
     } catch (err) {
       setErrorMessage(err instanceof ApiError ? err.message : 'Review action failed.');
     }
@@ -442,13 +418,13 @@ export function AcademicsWorkspaceView() {
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-[var(--tf-blue-100)]">
-              <span>{mode === 'admin' ? 'Admin Academics, Announcements & AI Review' : 'Tutor Tests, Remarks & Batch Notices'}</span>
+              <span>{mode === 'admin' ? 'Admin Examinations, Remarks & Announcements' : 'Tutor Tests, Remarks & Batch Notices'}</span>
               <span>•</span>
               <span>{centre?.name}</span>
             </div>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight">Academics, Announcements & Bounded AI</h1>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight">Examinations, Remarks & Announcements</h1>
             <p className="mt-1 text-sm text-[var(--tf-blue-200)]">
-              Track tests with revision audits, dispatch consent-aware announcements, and review data-grounded AI drafts before parent delivery.
+              Track tests with revision audits, write factual tutor remarks, and dispatch consent-aware parent announcements.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -486,16 +462,16 @@ export function AcademicsWorkspaceView() {
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'ANALYTICS_AI'}
-          onClick={() => setActiveTab('ANALYTICS_AI')}
+          aria-selected={activeTab === 'ANALYTICS_REMARKS'}
+          onClick={() => setActiveTab('ANALYTICS_REMARKS')}
           className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold ${
-            activeTab === 'ANALYTICS_AI'
+            activeTab === 'ANALYTICS_REMARKS'
               ? 'bg-[var(--tf-mode-primary)] text-white'
               : 'bg-[var(--tf-blue-50)] text-[var(--tf-navy-900)]'
           }`}
         >
-          <Sparkles className="h-4 w-4" aria-hidden="true" />
-          Progress & AI Review
+          <TrendingUp className="h-4 w-4" aria-hidden="true" />
+          Progress & Remarks
         </button>
         <button
           type="button"
@@ -510,6 +486,20 @@ export function AcademicsWorkspaceView() {
         >
           <Megaphone className="h-4 w-4" aria-hidden="true" />
           Announcements & Reminders
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'ALERTS'}
+          onClick={() => setActiveTab('ALERTS')}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold ${
+            activeTab === 'ALERTS'
+              ? 'bg-[var(--tf-mode-primary)] text-white'
+              : 'bg-[var(--tf-blue-50)] text-[var(--tf-navy-900)]'
+          }`}
+        >
+          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+          Early-Warning Alerts
         </button>
       </nav>
 
@@ -803,8 +793,8 @@ export function AcademicsWorkspaceView() {
         </div>
       )}
 
-      {/* TAB 2: PROGRESS ANALYTICS & BOUNDED AI REVIEW */}
-      {!loading && activeTab === 'ANALYTICS_AI' && (
+      {/* TAB 2: PROGRESS & TUTOR REMARKS */}
+      {!loading && activeTab === 'ANALYTICS_REMARKS' && (
         <div className="space-y-6">
           {analytics && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -868,10 +858,10 @@ export function AcademicsWorkspaceView() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[var(--tf-navy-900)]">
-                  Tutor Remarks & Constrained AI Summary Drafts
+                  Tutor Remarks for Parents
                 </h2>
                 <p className="text-xs text-[var(--tf-text-secondary)]">
-                  AI drafts are grounded strictly in stored test & attendance records and remain blocked from parent delivery until approved by a human reviewer.
+                  Write verified observations for parents based on stored tests and attendance records.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -887,14 +877,6 @@ export function AcademicsWorkspaceView() {
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={() => void handleGenerateAiDraft()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  Generate AI Draft
-                </button>
               </div>
             </div>
 
@@ -916,26 +898,13 @@ export function AcademicsWorkspaceView() {
             </form>
 
             <div className="space-y-3">
-              {remarks.map((r) => (
+              {remarks.filter((r) => !r.aiGenerated).map((r) => (
                 <div
                   key={r.id}
                   className="rounded-xl border border-[var(--tf-border-subtle)] p-4 space-y-2 bg-[var(--tf-bg-canvas)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-[var(--tf-navy-900)]">{r.studentName}</span>
-                      {r.aiGenerated && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-                          <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                          {r.uiDisclosureBadge}
-                        </span>
-                      )}
-                      {r.aiInsufficientData && (
-                        <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
-                          Insufficient Data Warning ({r.aiDataPointsCount} records)
-                        </span>
-                      )}
-                    </div>
+                    <span className="text-sm font-bold text-[var(--tf-navy-900)]">{r.studentName}</span>
                     <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${approvalBadgeTone(r.approvalStatus)}`}>
                       {r.approvalStatus}
                     </span>
@@ -949,16 +918,8 @@ export function AcademicsWorkspaceView() {
                           onClick={() => void handleReviewRemark(r.id, true)}
                           className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white"
                         >
-                          Approve AI Summary
+                          Approve Remark
                         </button>
-                        <input
-                          type="text"
-                          aria-label="Rejection Reason"
-                          placeholder="Rejection reason"
-                          value={aiRejectionReason}
-                          onChange={(e) => setAiRejectionReason(e.target.value)}
-                          className="rounded border border-[var(--tf-border-subtle)] bg-white px-2 py-1 text-xs"
-                        />
                         <button
                           type="button"
                           onClick={() => void handleReviewRemark(r.id, false)}
@@ -1140,6 +1101,10 @@ export function AcademicsWorkspaceView() {
             </ul>
           </section>
         </div>
+      )}
+
+      {activeTab === 'ALERTS' && (
+        <EarlyWarningAlertsWidget isAdmin={mode === 'admin'} />
       )}
     </div>
   );

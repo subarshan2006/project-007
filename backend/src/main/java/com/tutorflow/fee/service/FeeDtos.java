@@ -186,8 +186,28 @@ public final class FeeDtos {
             String notes,
             long version,
             List<InvoiceItemDto> items,
-            List<AdjustmentDto> adjustments
+            List<AdjustmentDto> adjustments,
+            boolean remindersPaused,
+            int reminderCount,
+            String reminderPauseReason
     ) {
+        public InvoiceDto(
+                UUID id, UUID studentId, String studentName, String admissionNumber, String invoiceNumber,
+                String billingMonth, boolean custom, LocalDate issueDate, LocalDate dueDate,
+                LocalDate originalDueDate, boolean adjustedForHoliday, String currencyCode,
+                BigDecimal subtotalAmount, BigDecimal discountAmount, BigDecimal lateFeeAmount,
+                BigDecimal waivedAmount, BigDecimal totalAmount, BigDecimal paidAmount,
+                BigDecimal refundedAmount, BigDecimal balanceAmount, InvoiceStatus status,
+                ReminderStage reminderStage, Instant lastRemindedAt, String notes, long version,
+                List<InvoiceItemDto> items, List<AdjustmentDto> adjustments
+        ) {
+            this(id, studentId, studentName, admissionNumber, invoiceNumber, billingMonth, custom,
+                    issueDate, dueDate, originalDueDate, adjustedForHoliday, currencyCode,
+                    subtotalAmount, discountAmount, lateFeeAmount, waivedAmount, totalAmount,
+                    paidAmount, refundedAmount, balanceAmount, status, reminderStage,
+                    lastRemindedAt, notes, version, items, adjustments, false, 0, null);
+        }
+
         public static InvoiceDto from(
                 FeeInvoice inv,
                 String studentName,
@@ -222,8 +242,24 @@ public final class FeeDtos {
                     inv.getNotes(),
                     inv.getVersion(),
                     items != null ? items : List.of(),
-                    adjustments != null ? adjustments : List.of()
+                    adjustments != null ? adjustments : List.of(),
+                    inv.isRemindersPaused(),
+                    inv.getReminderCount(),
+                    inv.getReminderPauseReason()
             );
+        }
+    }
+
+    public record FeeReminderConfigDto(
+            boolean remindersEnabled,
+            int upcomingDaysBefore,
+            int overdueRepeatDays,
+            int maxRemindersPerInvoice,
+            String quietHoursStart,
+            String quietHoursEnd
+    ) {
+        public static FeeReminderConfigDto defaults() {
+            return new FeeReminderConfigDto(true, 2, 2, 6, "21:00", "08:00");
         }
     }
 

@@ -110,6 +110,7 @@ export function createBaileysSocketFactory({ sessionsDir, logger }) {
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', (update) => handlers.onConnectionUpdate(update));
     sock.ev.on('messages.update', (updates) => handlers.onMessagesUpdate?.(updates));
+    sock.ev.on('messages.upsert', (upsert) => handlers.onMessagesUpsert?.(upsert));
 
     return sock;
   };
@@ -124,6 +125,7 @@ export class WhatsAppSessionManager {
     socketFactory,
     qrGenerator = (qrText) => QRCode.toDataURL(qrText, { width: 280, margin: 2 }),
     onMessageStatusUpdate = null,
+    onInboundMessage = null,
     defaultCountryCode = process.env.DEFAULT_COUNTRY_CODE || '91',
     logger = console,
     reconnectDelayMs = 1500,
@@ -133,6 +135,7 @@ export class WhatsAppSessionManager {
     this.socketFactory = socketFactory;
     this.qrGenerator = qrGenerator;
     this.onMessageStatusUpdate = onMessageStatusUpdate;
+    this.onInboundMessage = onInboundMessage;
     this.defaultCountryCode = defaultCountryCode;
     this.logger = logger;
     this.reconnectDelayMs = reconnectDelayMs;
@@ -238,6 +241,9 @@ export class WhatsAppSessionManager {
         onMessagesUpdate: (updates) => {
           void this.#handleMessagesUpdate(entry, updates);
         },
+        onMessagesUpsert: (upsert) => {
+          void this.#handleMessagesUpsert(entry, upsert);
+        },
       });
       entry.sock = sock;
     } catch (err) {
@@ -270,6 +276,41 @@ export class WhatsAppSessionManager {
         });
       } catch (err) {
         this.logger.warn?.({ tenantId: entry.tenantId, messageId: key.id, err: err?.message }, 'Failed forwarding message status update');
+      }
+    }
+  }
+
+  async #handleMessagesUpsert(entry, upsert) {
+    if (!this.onInboundMessage || !upsert || upsert.type !== 'notify' || !Array.isArray(upsert.messages)) {
+      return;
+    }
+    for (const msg of upsert.messages) {
+      const key = msg?.key;
+      const remoteJid = key?.remoteJid || '';
+      if (!key || key.fromMe || !remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') {
+        continue;
+      }
+      const textBody =
+        msg?.message?.conversation ||
+        msg?.message?.extendedTextMessage?.text ||
+        '';
+      if (!textBody || !textBody.trim()) {
+        continue;
+      }
+      const senderPhone = extractPhoneFromJid(remoteJid);
+      if (!senderPhone) {
+        continue;
+      }
+      try {
+        await this.onInboundMessage({
+          tenantId: entry.tenantId,
+          messageId: key.id || `in-${Date.now()}`,
+          fromPhone: senderPhone,
+          textBody: textBody.trim(),
+          timestamp: String(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
+        });
+      } catch (err) {
+        this.logger.warn?.({ tenantId: entry.tenantId, fromPhone: senderPhone, err: err?.message }, 'Failed forwarding inbound parent WhatsApp message');
       }
     }
   }

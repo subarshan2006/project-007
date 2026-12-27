@@ -6,17 +6,24 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tutorflow.academic.domain.DailyStudyActivity;
+import com.tutorflow.academic.service.DailyStudyDtos.CandidateMatchDto;
 import com.tutorflow.common.config.AiProperties;
 import com.tutorflow.common.config.TranslationProperties;
 import com.tutorflow.notification.service.TamilTranslationService;
@@ -69,14 +76,84 @@ public class SessionImageExtractorService {
         this.objectMapper = objectMapper;
     }
 
+    public record UploadedPage(byte[] bytes, String mimeType, String fileName, int pageNumber) {
+    }
+
+    public ExtractionResult extractFromPages(
+            List<UploadedPage> pages,
+            List<StudentCandidate> allStudents,
+            Set<UUID> preferredBatchStudentIds
+    ) {
+        if (pages == null || pages.isEmpty()) {
+            return new ExtractionResult("MANUAL_REVIEW", "No pages uploaded.", List.of(), 0, false, null, List.of());
+        }
+        if (pages.size() == 1) {
+            UploadedPage p = pages.getFirst();
+            ExtractionResult single = extractSinglePage(p.bytes(), p.mimeType(), p.pageNumber(), allStudents, preferredBatchStudentIds);
+            return new ExtractionResult(
+                    single.extractionMode(),
+                    single.warning(),
+                    single.rows(),
+                    1,
+                    false,
+                    null,
+                    List.of(computeSha256Hex(p.bytes()))
+            );
+        }
+
+        List<ExtractedRow> combined = new ArrayList<>();
+        Set<String> seenKeys = new LinkedHashSet<>();
+        List<String> warnings = new ArrayList<>();
+        List<String> hashes = new ArrayList<>(pages.size());
+        String mode = "MANUAL_REVIEW";
+
+        for (UploadedPage p : pages) {
+            hashes.add(computeSha256Hex(p.bytes()));
+            ExtractionResult pageRes = extractSinglePage(p.bytes(), p.mimeType(), p.pageNumber(), allStudents, preferredBatchStudentIds);
+            if ("AI_VISION".equals(pageRes.extractionMode()) || ("LOCAL_TESSERACT".equals(pageRes.extractionMode()) && "MANUAL_REVIEW".equals(mode))) {
+                mode = pageRes.extractionMode();
+            }
+            if (StringUtils.hasText(pageRes.warning())) {
+                warnings.add("Page " + p.pageNumber() + ": " + pageRes.warning());
+            }
+            for (ExtractedRow row : pageRes.rows()) {
+                String dedupKey = (row.matchedStudentId() != null ? row.matchedStudentId().toString() : normalizeName(row.extractedStudentName()))
+                        + "|" + normalizeName(row.topics()) + "|" + normalizeName(row.sessionCovered());
+                if (seenKeys.add(dedupKey)) {
+                    combined.add(row);
+                }
+            }
+        }
+        String joinedWarn = warnings.isEmpty() ? null : String.join(" ", warnings);
+        return new ExtractionResult(mode, joinedWarn, combined, pages.size(), false, null, hashes);
+    }
+
     public ExtractionResult extractFromImage(
             byte[] imageBytes,
             String mimeType,
             List<StudentCandidate> allStudents,
             Set<UUID> preferredBatchStudentIds
     ) {
+        return extractSinglePage(imageBytes, mimeType, 1, allStudents, preferredBatchStudentIds);
+    }
+
+    private ExtractionResult extractSinglePage(
+            byte[] imageBytes,
+            String mimeType,
+            int pageNumber,
+            List<StudentCandidate> allStudents,
+            Set<UUID> preferredBatchStudentIds
+    ) {
         if (!aiProperties.isGeminiConfigured()) {
-            return extractWithLocalTesseract(imageBytes, mimeType, allStudents, preferredBatchStudentIds);
+            if (mimeType != null && mimeType.equalsIgnoreCase("application/pdf")) {
+                return buildFallbackResult(
+                        allStudents,
+                        preferredBatchStudentIds,
+                        "MANUAL_REVIEW",
+                        "PDF multi-page scanning uses AI Vision when Gemini API is configured. Review and enter or select rows manually below."
+                );
+            }
+            return extractWithLocalTesseract(imageBytes, mimeType, pageNumber, allStudents, preferredBatchStudentIds);
         }
 
         try {
@@ -89,14 +166,17 @@ public class SessionImageExtractorService {
                     .orElse("");
 
             String prompt = """
-                    You are reading a photo of a handwritten tuition centre end-of-session sheet where each student or row lists:
-                    1. Student Name
-                    2. Topics
-                    3. Session Covered (what was studied/completed in class)
+                    You are reading a photo or PDF of a tuition centre handwritten or register study sheet where rows list:
+                    1. Student Name (or Admission ID)
+                    2. Subject(s) and Topics
+                    3. Quantity & Unit completed (e.g., 20 sums, 10 questions, 2 chapters, 5 exercises)
 
                     Known active student names in this batch/centre: [%s]
 
-                    Extract every visible student row and also provide natural Tamil translations of topics and sessionCovered.
+                    CRITICAL:
+                    - Never invent numbers or correctAnswers counts unless explicitly written on the sheet.
+                    - Preserve ambiguous or unclear handwriting with lower confidence (< 0.70).
+                    - Return natural Tamil translations for topics and sessionCovered when possible.
                     Return ONLY strict JSON matching this schema (no markdown fences):
                     {
                       "rows": [
@@ -106,7 +186,16 @@ public class SessionImageExtractorService {
                           "sessionCovered": "string",
                           "tamilTopics": "string",
                           "tamilSessionCovered": "string",
-                          "confidence": 0.90
+                          "confidence": 0.90,
+                          "activities": [
+                            {
+                              "subject": "Mathematics",
+                              "topic": "Algebra",
+                              "quantity": 20,
+                              "unit": "sums",
+                              "correctAnswers": null
+                            }
+                          ]
                         }
                       ]
                     }
@@ -168,7 +257,30 @@ public class SessionImageExtractorService {
                 String taCovered = r.path("tamilSessionCovered").asText("").trim();
                 double conf = r.has("confidence") ? r.path("confidence").asDouble(0.85) : 0.85;
 
-                MatchResult match = matchStudent(rawName, allStudents, preferredBatchStudentIds);
+                List<DailyStudyActivity> activities = new ArrayList<>();
+                JsonNode actArr = r.path("activities");
+                if (actArr.isArray()) {
+                    for (JsonNode an : actArr) {
+                        Integer qty = an.hasNonNull("quantity") && an.path("quantity").isNumber() ? an.path("quantity").asInt() : null;
+                        Integer corr = an.hasNonNull("correctAnswers") && an.path("correctAnswers").isNumber() ? an.path("correctAnswers").asInt() : null;
+                        activities.add(new DailyStudyActivity(
+                                an.path("subject").asText("General Studies"),
+                                an.path("topic").asText(StringUtils.hasText(topics) ? topics : "Classwork"),
+                                qty,
+                                an.path("unit").isMissingNode() || an.path("unit").isNull() ? null : an.path("unit").asText(null),
+                                corr,
+                                null,
+                                null,
+                                null
+                        ));
+                    }
+                }
+                if (activities.isEmpty()) {
+                    activities = parseActivitiesFallback(topics, covered);
+                }
+
+                DetailedMatchResult match = matchStudentDetailed(rawName, allStudents, preferredBatchStudentIds);
+                boolean lowConf = conf < 0.78 || match.ambiguous() || match.student() == null;
                 rows.add(new ExtractedRow(
                         rawName,
                         match.student() != null ? match.student().studentId() : null,
@@ -179,7 +291,11 @@ public class SessionImageExtractorService {
                         topics,
                         covered,
                         StringUtils.hasText(taTopics) ? taTopics : null,
-                        StringUtils.hasText(taCovered) ? taCovered : null
+                        StringUtils.hasText(taCovered) ? taCovered : null,
+                        pageNumber,
+                        lowConf,
+                        match.ambiguousCandidates(),
+                        activities
                 ));
             }
             return new ExtractionResult("AI_VISION", null, rows);
@@ -244,6 +360,7 @@ public class SessionImageExtractorService {
     private ExtractionResult extractWithLocalTesseract(
             byte[] imageBytes,
             String mimeType,
+            int pageNumber,
             List<StudentCandidate> allStudents,
             Set<UUID> preferredBatchStudentIds
     ) {
@@ -301,7 +418,15 @@ public class SessionImageExtractorService {
             }
 
             String rawOcrText = new String(stdoutBytes, StandardCharsets.UTF_8).trim();
-            List<ExtractedRow> parsedRows = parseOcrTextToRows(rawOcrText, allStudents, preferredBatchStudentIds);
+            List<ExtractedRow> parsedRows = parseOcrTextToRows(rawOcrText, allStudents, preferredBatchStudentIds)
+                    .stream()
+                    .map(r -> new ExtractedRow(
+                            r.extractedStudentName(), r.matchedStudentId(), r.matchedStudentName(),
+                            r.parentLanguage(), r.ocrConfidence(), r.matchConfidence(),
+                            r.topics(), r.sessionCovered(), r.tamilTopics(), r.tamilSessionCovered(),
+                            pageNumber, r.lowConfidence(), r.ambiguousCandidates(), r.activities()
+                    ))
+                    .toList();
             log.info("Local Tesseract OCR extracted {} chars and parsed {} structured row(s)", rawOcrText.length(), parsedRows.size());
             if (parsedRows.isEmpty()) {
                 return buildFallbackResult(
@@ -428,9 +553,11 @@ public class SessionImageExtractorService {
     ) {
         String safeTopics = StringUtils.hasText(topics) ? topics.trim() : "Class Session";
         String safeCovered = StringUtils.hasText(covered) ? covered.trim() : safeTopics;
-        MatchResult match = matchStudent(rawName, allStudents, preferredBatchStudentIds);
+        DetailedMatchResult match = matchStudentDetailed(rawName, allStudents, preferredBatchStudentIds);
         String taTopics = tamilTranslationService != null ? tamilTranslationService.translateToTamil(safeTopics) : null;
         String taCovered = tamilTranslationService != null ? tamilTranslationService.translateToTamil(safeCovered) : null;
+        List<DailyStudyActivity> acts = parseActivitiesFallback(safeTopics, safeCovered);
+        boolean lowConf = match.ambiguous() || match.student() == null || match.score() < 0.72;
         return new ExtractedRow(
                 rawName,
                 match.student() != null ? match.student().studentId() : null,
@@ -441,8 +568,52 @@ public class SessionImageExtractorService {
                 safeTopics,
                 safeCovered,
                 taTopics,
-                taCovered
+                taCovered,
+                1,
+                lowConf,
+                match.ambiguousCandidates(),
+                acts
         );
+    }
+
+    private static List<DailyStudyActivity> parseActivitiesFallback(String topics, String covered) {
+        String combined = (StringUtils.hasText(topics) ? topics : "") + " " + (StringUtils.hasText(covered) ? covered : "");
+        Integer qty = null;
+        String unit = null;
+        Matcher m = Pattern.compile("(?i)\\b(\\d+)\\s+(sums?|questions?|chapters?|pages?|exercises?|problems?|worksheets?|lessons?|topics?)\\b").matcher(combined);
+        if (m.find()) {
+            qty = Integer.parseInt(m.group(1));
+            unit = m.group(2).toLowerCase(Locale.ROOT);
+        }
+        String subject = "General Studies";
+        String lower = combined.toLowerCase(Locale.ROOT);
+        if (lower.contains("math") || lower.contains("algebra") || lower.contains("trig") || "sums".equals(unit)) {
+            subject = "Mathematics";
+        } else if (lower.contains("science") || lower.contains("physics") || lower.contains("chem")) {
+            subject = "Science";
+        } else if (lower.contains("english") || lower.contains("grammar")) {
+            subject = "English";
+        } else if (lower.contains("tamil")) {
+            subject = "Tamil";
+        }
+        return List.of(new DailyStudyActivity(
+                subject,
+                StringUtils.hasText(topics) ? topics.trim() : "Class Session",
+                qty,
+                unit,
+                null,
+                null,
+                StringUtils.hasText(covered) && !covered.equals(topics) ? covered.trim() : null,
+                null
+        ));
+    }
+
+    private record DetailedMatchResult(
+            StudentCandidate student,
+            double score,
+            boolean ambiguous,
+            List<CandidateMatchDto> ambiguousCandidates
+    ) {
     }
 
     static MatchResult matchStudent(
@@ -450,28 +621,60 @@ public class SessionImageExtractorService {
             List<StudentCandidate> allStudents,
             Set<UUID> preferredBatchStudentIds
     ) {
+        DetailedMatchResult d = matchStudentDetailed(rawName, allStudents, preferredBatchStudentIds);
+        return new MatchResult(d.student(), d.score());
+    }
+
+    private static DetailedMatchResult matchStudentDetailed(
+            String rawName,
+            List<StudentCandidate> allStudents,
+            Set<UUID> preferredBatchStudentIds
+    ) {
         if (!StringUtils.hasText(rawName) || allStudents == null || allStudents.isEmpty()) {
-            return new MatchResult(null, 0.0);
+            return new DetailedMatchResult(null, 0.0, false, List.of());
         }
         String normQuery = normalizeName(rawName);
-        StudentCandidate best = null;
-        double bestScore = 0.0;
-
+        record ScoredCand(StudentCandidate cand, double score) {
+        }
+        List<ScoredCand> scored = new ArrayList<>();
         for (StudentCandidate candidate : allStudents) {
             String normCandidate = normalizeName(candidate.fullName());
             double sim = similarity(normQuery, normCandidate);
             if (preferredBatchStudentIds != null && preferredBatchStudentIds.contains(candidate.studentId())) {
                 sim = Math.min(1.0, sim + 0.08);
             }
-            if (sim > bestScore) {
-                bestScore = sim;
-                best = candidate;
+            if (sim >= 0.45) {
+                scored.add(new ScoredCand(candidate, sim));
             }
         }
-        if (bestScore < 0.45) {
-            return new MatchResult(null, bestScore);
+        if (scored.isEmpty()) {
+            return new DetailedMatchResult(null, 0.0, false, List.of());
         }
-        return new MatchResult(best, bestScore);
+        scored.sort((a, b) -> Double.compare(b.score(), a.score()));
+        double top = scored.getFirst().score();
+        List<ScoredCand> nearTop = scored.stream().filter(s -> top - s.score() <= 0.06 && s.score() >= 0.72).toList();
+        if (nearTop.size() > 1) {
+            List<CandidateMatchDto> cands = nearTop.stream()
+                    .map(s -> new CandidateMatchDto(s.cand().studentId(), s.cand().fullName(), "", s.cand().preferredLanguage()))
+                    .toList();
+            return new DetailedMatchResult(null, top, true, cands);
+        }
+        return new DetailedMatchResult(scored.getFirst().cand(), top, false, List.of());
+    }
+
+    public static String computeSha256Hex(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(bytes);
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private static ExtractionResult buildFallbackResult(
@@ -576,15 +779,46 @@ public class SessionImageExtractorService {
             String topics,
             String sessionCovered,
             String tamilTopics,
-            String tamilSessionCovered
+            String tamilSessionCovered,
+            int pageNumber,
+            boolean lowConfidence,
+            List<CandidateMatchDto> ambiguousCandidates,
+            List<DailyStudyActivity> activities
     ) {
+        public ExtractedRow(
+                String extractedStudentName,
+                UUID matchedStudentId,
+                String matchedStudentName,
+                String parentLanguage,
+                BigDecimal ocrConfidence,
+                BigDecimal matchConfidence,
+                String topics,
+                String sessionCovered,
+                String tamilTopics,
+                String tamilSessionCovered
+        ) {
+            this(extractedStudentName, matchedStudentId, matchedStudentName, parentLanguage,
+                    ocrConfidence, matchConfidence, topics, sessionCovered, tamilTopics, tamilSessionCovered,
+                    1, matchedStudentId == null, List.of(), parseActivitiesFallback(topics, sessionCovered));
+        }
     }
 
     public record ExtractionResult(
             String extractionMode,
             String warning,
-            List<ExtractedRow> rows
+            List<ExtractedRow> rows,
+            int pageCount,
+            boolean duplicateDetected,
+            String duplicateNotice,
+            List<String> fileHashes
     ) {
+        public ExtractionResult(
+                String extractionMode,
+                String warning,
+                List<ExtractedRow> rows
+        ) {
+            this(extractionMode, warning, rows, 1, false, null, List.of());
+        }
     }
 
     public record TamilTranslation(String tamilTopics, String tamilSessionCovered) {

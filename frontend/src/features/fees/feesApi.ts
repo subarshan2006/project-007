@@ -105,6 +105,9 @@ export interface InvoiceDto {
   version: number;
   items: InvoiceItemDto[];
   adjustments: AdjustmentDto[];
+  remindersPaused?: boolean;
+  reminderCount?: number;
+  reminderPauseReason?: string | null;
 }
 
 export interface MonthlyBillingRunSummary {
@@ -369,9 +372,51 @@ export function fetchFeeReminders(): Promise<FeeReminderDto[]> {
   return apiFetch<FeeReminderDto[]>('/api/v1/fees/reminders');
 }
 
+export interface FeeReminderConfigDto {
+  remindersEnabled: boolean;
+  upcomingDaysBefore: number;
+  overdueRepeatDays: number;
+  maxRemindersPerInvoice: number;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+}
+
 export function runFeeReminders(asOfDate?: string): Promise<ReminderRunSummary> {
   const qs = asOfDate ? `?asOfDate=${encodeURIComponent(asOfDate)}` : '';
   return apiFetch<ReminderRunSummary>(`/api/v1/fees/reminders/run${qs}`, {
     method: 'POST',
+  });
+}
+
+export function fetchFeeReminderConfig(): Promise<FeeReminderConfigDto> {
+  return apiFetch<FeeReminderConfigDto>('/api/v1/fees/reminders/config');
+}
+
+export function updateFeeReminderConfig(payload: FeeReminderConfigDto): Promise<FeeReminderConfigDto> {
+  return apiFetch<FeeReminderConfigDto>('/api/v1/fees/reminders/config', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function pauseInvoiceReminders(
+  invoiceId: string,
+  paused: boolean,
+  reason?: string
+): Promise<InvoiceDto> {
+  return apiFetch<InvoiceDto>(`/api/v1/fees/invoices/${encodeURIComponent(invoiceId)}/pause-reminders`, {
+    method: 'POST',
+    body: JSON.stringify({ paused, reason }),
+  });
+}
+
+export function extendInvoiceDueDate(
+  invoiceId: string,
+  newDueDate: string,
+  reason?: string
+): Promise<InvoiceDto> {
+  return apiFetch<InvoiceDto>(`/api/v1/fees/invoices/${encodeURIComponent(invoiceId)}/extend-due-date`, {
+    method: 'POST',
+    body: JSON.stringify({ newDueDate, reason }),
   });
 }

@@ -35,6 +35,7 @@ import com.tutorflow.common.tenant.TenantContext;
 import com.tutorflow.common.tenant.TenantContextHolder;
 import com.tutorflow.common.web.PageResponse;
 import com.tutorflow.student.domain.StudentStatus;
+import com.tutorflow.student.service.StudentBatchFilterPort;
 import com.tutorflow.student.service.StudentBatchTabPort;
 import com.tutorflow.student.service.StudentDtos;
 import com.tutorflow.student.service.StudentService;
@@ -54,7 +55,7 @@ import org.springframework.util.StringUtils;
  * mid-month transfers with effective dates, and session eligibility lookups.
  */
 @Service
-public class BatchService implements StudentBatchTabPort {
+public class BatchService implements StudentBatchTabPort, StudentBatchFilterPort {
 
     private final BatchRepository batchRepository;
     private final TutorProfileRepository tutorRepository;
@@ -1026,6 +1027,37 @@ public class BatchService implements StudentBatchTabPort {
         assignment.setPrimary(true);
         assignment.setStatus(AssignmentStatus.ACTIVE);
         assignmentRepository.save(assignment);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> findStudentIdsInBatch(UUID tenantId, UUID batchId) {
+        if (tenantId == null || batchId == null) {
+            return Set.of();
+        }
+        return batchStudentRepository.findByTenantIdAndBatchIdAndStatus(tenantId, batchId, EnrollmentStatus.ACTIVE)
+                .stream()
+                .map(BatchStudent::getStudentId)
+                .collect(Collectors.toSet());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> findStudentIdsForTutor(UUID tenantId, UUID tutorId) {
+        if (tenantId == null || tutorId == null) {
+            return Set.of();
+        }
+        List<UUID> tutorBatchIds = batchRepository.findByTenantIdOrderByNameAsc(tenantId).stream()
+                .filter(b -> tutorId.equals(b.getAssignedTutorId()))
+                .map(Batch::getId)
+                .toList();
+        if (tutorBatchIds.isEmpty()) {
+            return Set.of();
+        }
+        return batchStudentRepository.findByTenantIdAndBatchIdInAndStatus(tenantId, tutorBatchIds, EnrollmentStatus.ACTIVE)
+                .stream()
+                .map(BatchStudent::getStudentId)
+                .collect(Collectors.toSet());
     }
 
     private void endActiveTutorAssignments(UUID tenantId, UUID batchId) {

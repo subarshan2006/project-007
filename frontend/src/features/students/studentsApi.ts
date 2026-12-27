@@ -1,9 +1,11 @@
-import { apiFetch } from '../../shared/api/apiClient';
+import { apiFetch, apiFetchBlob } from '../../shared/api/apiClient';
 import { type AuditLogView, type PageResponse } from '../../shared/auth/authApi';
 
 export type StudentStatus = 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
 export type GuardianConsentStatus = 'NOT_ASKED' | 'OPTED_IN' | 'WITHDRAWN';
 export type GuardianStatus = 'ACTIVE' | 'INACTIVE';
+export type PreferredLanguage = 'en' | 'ta' | 'tanglish';
+export type EducationBoard = 'TN_STATE' | 'CBSE' | 'ICSE' | 'CUSTOM';
 export type GuardianRelationship =
   | 'MOTHER'
   | 'FATHER'
@@ -36,10 +38,15 @@ export interface StudentDto {
   fullName: string;
   admissionNumber: string;
   schoolName?: string | null;
+  educationBoard?: string | null;
   grade: string;
   subjects: string[];
+  assignedTutorId?: string | null;
   joiningDate: string;
   dateOfBirth?: string | null;
+  alternativeContactNumber?: string | null;
+  preferredLanguage?: string | null;
+  notificationPreferences?: Record<string, boolean>;
   status: StudentStatus;
   notes?: string | null;
   monthlyFeeAmount?: number | null;
@@ -89,6 +96,24 @@ export interface ProfileHistoryItem {
   timestamp: string;
 }
 
+export interface DuplicateCandidate {
+  studentId: string;
+  fullName: string;
+  admissionNumber: string;
+  grade: string;
+  status: StudentStatus;
+  matchedOn: string;
+}
+
+export interface ImportStudentsResponse {
+  totalRows: number;
+  createdCount: number;
+  skippedDuplicatesCount: number;
+  errorCount: number;
+  createdStudents: StudentDto[];
+  errors: Array<{ rowNumber: number; studentName: string; reason: string }>;
+}
+
 export interface StudentProfileResponse {
   student: StudentDto;
   guardians: LinkedGuardianSummary[];
@@ -102,6 +127,14 @@ export interface StudentProfileResponse {
     lateCount: number;
     leaveCount: number;
     records: ProfileHistoryItem[];
+  };
+  dailyStudy?: {
+    entriesCount: number;
+    entries: ProfileHistoryItem[];
+  };
+  homework?: {
+    totalCount: number;
+    items: ProfileHistoryItem[];
   };
   fees: {
     sprintTarget: string;
@@ -150,12 +183,17 @@ export interface InitialGuardianAttachmentPayload {
 
 export interface CreateStudentPayload {
   fullName: string;
-  admissionNumber: string;
+  admissionNumber?: string;
   schoolName?: string;
+  educationBoard?: string;
   grade: string;
   subjects: string[];
+  assignedTutorId?: string;
   joiningDate: string;
   dateOfBirth?: string;
+  alternativeContactNumber?: string;
+  preferredLanguage?: string;
+  notificationPreferences?: Record<string, boolean>;
   notes?: string;
   monthlyFeeAmount?: number;
   feeDueDay?: number;
@@ -167,10 +205,15 @@ export interface UpdateStudentPayload {
   fullName?: string;
   admissionNumber?: string;
   schoolName?: string;
+  educationBoard?: string;
   grade?: string;
   subjects?: string[];
+  assignedTutorId?: string;
   joiningDate?: string;
   dateOfBirth?: string;
+  alternativeContactNumber?: string;
+  preferredLanguage?: string;
+  notificationPreferences?: Record<string, boolean>;
   notes?: string;
   monthlyFeeAmount?: number;
   feeDueDay?: number;
@@ -182,6 +225,9 @@ export function fetchStudents(params: {
   status?: StudentStatus | '';
   grade?: string;
   subject?: string;
+  batchId?: string;
+  tutorId?: string;
+  feeStatus?: string;
   scope?: 'ALL' | 'ASSIGNED';
   page?: number;
   size?: number;
@@ -191,10 +237,65 @@ export function fetchStudents(params: {
   if (params.status) qs.set('status', params.status);
   if (params.grade?.trim()) qs.set('grade', params.grade.trim());
   if (params.subject?.trim()) qs.set('subject', params.subject.trim());
+  if (params.batchId) qs.set('batchId', params.batchId);
+  if (params.tutorId) qs.set('tutorId', params.tutorId);
+  if (params.feeStatus) qs.set('feeStatus', params.feeStatus);
   if (params.scope) qs.set('scope', params.scope);
   qs.set('page', String(params.page ?? 0));
   qs.set('size', String(params.size ?? 20));
   return apiFetch<PageResponse<StudentDto>>(`/api/v1/students?${qs.toString()}`);
+}
+
+export function findDuplicateStudents(params: {
+  fullName?: string;
+  phone?: string;
+}): Promise<DuplicateCandidate[]> {
+  const qs = new URLSearchParams();
+  if (params.fullName?.trim()) qs.set('fullName', params.fullName.trim());
+  if (params.phone?.trim()) qs.set('phone', params.phone.trim());
+  return apiFetch<DuplicateCandidate[]>(`/api/v1/students/duplicates?${qs.toString()}`);
+}
+
+export function downloadStudentImportTemplate(
+  format: 'csv' | 'xlsx'
+): Promise<{ blob: Blob; filename: string | null }> {
+  return apiFetchBlob(`/api/v1/students/import-template?format=${format}`);
+}
+
+export function importStudentsFile(
+  file: File,
+  skipDuplicates = true
+): Promise<ImportStudentsResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch<ImportStudentsResponse>(
+    `/api/v1/students/import?skipDuplicates=${String(skipDuplicates)}`,
+    { method: 'POST', body: form }
+  );
+}
+
+export function exportStudentsFile(params: {
+  format: 'csv' | 'xlsx';
+  query?: string;
+  status?: StudentStatus | '';
+  grade?: string;
+  subject?: string;
+  batchId?: string;
+  tutorId?: string;
+  feeStatus?: string;
+  scope?: 'ALL' | 'ASSIGNED';
+}): Promise<{ blob: Blob; filename: string | null }> {
+  const qs = new URLSearchParams();
+  qs.set('format', params.format);
+  if (params.query?.trim()) qs.set('query', params.query.trim());
+  if (params.status) qs.set('status', params.status);
+  if (params.grade?.trim()) qs.set('grade', params.grade.trim());
+  if (params.subject?.trim()) qs.set('subject', params.subject.trim());
+  if (params.batchId) qs.set('batchId', params.batchId);
+  if (params.tutorId) qs.set('tutorId', params.tutorId);
+  if (params.feeStatus) qs.set('feeStatus', params.feeStatus);
+  if (params.scope) qs.set('scope', params.scope);
+  return apiFetchBlob(`/api/v1/students/export?${qs.toString()}`);
 }
 
 export function createStudent(

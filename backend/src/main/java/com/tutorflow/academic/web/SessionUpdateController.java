@@ -3,10 +3,16 @@ package com.tutorflow.academic.web;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
+import com.tutorflow.academic.domain.DailyStudyActivity;
+import com.tutorflow.academic.domain.DailyStudyInputMethod;
+import com.tutorflow.academic.domain.DailyStudyVerificationStatus;
 import com.tutorflow.academic.domain.SessionUpdateMode;
+import com.tutorflow.academic.service.DailyStudyDtos;
 import com.tutorflow.academic.service.SessionImageExtractorService;
 import com.tutorflow.academic.service.SessionUpdateService;
 import com.tutorflow.common.error.ApiException;
@@ -18,11 +24,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -99,7 +107,11 @@ public class SessionUpdateController {
                         e.homework(),
                         e.tamilTopics(),
                         e.tamilSessionCovered(),
-                        e.confidenceScore()
+                        e.confidenceScore(),
+                        e.activities(),
+                        e.verificationStatus(),
+                        e.inputMethod(),
+                        e.remarks()
                 ))
                 .toList();
 
@@ -109,10 +121,67 @@ public class SessionUpdateController {
                         req.classSessionId(),
                         req.updateDate(),
                         req.mode(),
-                        entries
+                        entries,
+                        Boolean.TRUE.equals(req.saveAsDraft())
                 )
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PostMapping("/{updateId}/dispatch-draft")
+    @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ATTENDANCE_MARK')")
+    @Operation(summary = "Confirm a saved Daily Study draft and send parent WhatsApp updates")
+    public ResponseEntity<SessionUpdateService.SessionUpdateDto> dispatchDraft(
+            @PathVariable UUID updateId
+    ) {
+        return ResponseEntity.ok(sessionUpdateService.dispatchDraftUpdate(updateId));
+    }
+
+    @PostMapping("/parse-message")
+    @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ATTENDANCE_MARK')")
+    @Operation(summary = "Parse a natural-language multi-student daily study message (English, Tamil, or Tanglish)")
+    public ResponseEntity<DailyStudyDtos.ParseMessageResponseDto> parseDailyStudyMessage(
+            @Valid @RequestBody ParseMessageRequest req
+    ) {
+        return ResponseEntity.ok(sessionUpdateService.parseDailyStudyMessage(
+                req.messageText(),
+                req.batchId(),
+                req.updateDate(),
+                req.defaultSubject()
+        ));
+    }
+
+    @PostMapping(value = "/transcribe-audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ATTENDANCE_MARK')")
+    @Operation(summary = "Transcribe tutor voice note audio into text for Daily Study review")
+    public ResponseEntity<DailyStudyDtos.AudioTranscriptionResponseDto> transcribeAudio(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(required = false) String languageHint
+    ) {
+        if (file == null || file.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Please attach a recorded audio file.");
+        }
+        try {
+            return ResponseEntity.ok(sessionUpdateService.transcribeDailyStudyAudio(
+                    file.getBytes(),
+                    file.getContentType(),
+                    languageHint
+            ));
+        } catch (IOException ex) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Could not read uploaded audio recording.");
+        }
+    }
+
+    @PostMapping("/preview-parent-messages")
+    @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ATTENDANCE_MARK')")
+    @Operation(summary = "Preview exact localized individual parent WhatsApp messages prior to dispatch")
+    public ResponseEntity<List<DailyStudyDtos.ParentMessagePreviewDto>> previewParentMessages(
+            @Valid @RequestBody ParentMessagesPreviewRequest req
+    ) {
+        return ResponseEntity.ok(sessionUpdateService.previewParentMessages(
+                req.updateDate(),
+                req.entries()
+        ));
     }
 
     @PostMapping("/preview-tamil")
@@ -126,27 +195,70 @@ public class SessionUpdateController {
         ));
     }
 
+    private static final long MAX_SCAN_FILE_BYTES = 15L * 1024 * 1024;
+    private static final Set<String> ALLOWED_SCAN_MIMES = Set.of(
+            "image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"
+    );
+
     @PostMapping(value = "/extract-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ATTENDANCE_MARK')")
-    @Operation(summary = "Upload a handwritten session sheet image to extract student names, topics, and session covered")
+    @Operation(summary = "Upload single or multiple handwritten study sheet images or PDFs for OCR extraction")
     public ResponseEntity<SessionImageExtractorService.ExtractionResult> extractFromImage(
-            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "files", required = false) List<MultipartFile> files,
             @RequestParam(required = false) UUID batchId
     ) {
-        if (file == null || file.isEmpty()) {
-            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Please attach an image file to extract.");
+        List<MultipartFile> allUploads = new ArrayList<>();
+        if (files != null) {
+            for (MultipartFile f : files) {
+                if (f != null && !f.isEmpty()) allUploads.add(f);
+            }
         }
-        String contentType = file.getContentType();
-        if (contentType != null && !contentType.startsWith("image/")) {
-            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Only image files (JPG, PNG, WEBP) are supported.");
+        if (file != null && !file.isEmpty() && allUploads.isEmpty()) {
+            allUploads.add(file);
         }
-        try {
-            return ResponseEntity.ok(
-                    sessionUpdateService.extractFromUploadedImage(file.getBytes(), contentType, batchId)
-            );
-        } catch (IOException ex) {
-            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Could not read uploaded image file.");
+        if (allUploads.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "Please attach at least one image (JPG, PNG, WEBP) or PDF file.");
         }
+
+        List<SessionImageExtractorService.UploadedPage> pages = new ArrayList<>(allUploads.size());
+        int pageNum = 1;
+        for (MultipartFile upload : allUploads) {
+            if (upload.getSize() > MAX_SCAN_FILE_BYTES) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "Uploaded sheet file exceeds the 15 MB limit.");
+            }
+            String contentType = upload.getContentType();
+            String normType = contentType != null ? contentType.toLowerCase() : "";
+            if (!normType.isEmpty() && !ALLOWED_SCAN_MIMES.contains(normType) && !normType.startsWith("image/")) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "Only JPEG, PNG, WEBP images and PDF files are supported.");
+            }
+            try {
+                pages.add(new SessionImageExtractorService.UploadedPage(
+                        upload.getBytes(),
+                        normType.isEmpty() ? "image/jpeg" : normType,
+                        upload.getOriginalFilename(),
+                        pageNum++
+                ));
+            } catch (IOException ex) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "Could not read uploaded sheet file.");
+            }
+        }
+
+        return ResponseEntity.ok(sessionUpdateService.extractFromUploadedPages(pages, batchId));
+    }
+
+    @GetMapping(value = "/register-template", produces = MediaType.APPLICATION_PDF_VALUE)
+    @PreAuthorize("hasAuthority('ACADEMICS_MANAGE') or hasAuthority('ATTENDANCE_MARK') or hasAuthority('BATCH_VIEW_ASSIGNED') or hasAuthority('BATCH_VIEW_ALL')")
+    @Operation(summary = "Download printable Daily Study Register Sheet PDF template with fixed OCR-friendly columns")
+    public ResponseEntity<byte[]> downloadRegisterTemplate(
+            @RequestParam(required = false) UUID batchId,
+            @RequestParam(required = false) LocalDate date
+    ) {
+        byte[] pdf = sessionUpdateService.exportRegisterTemplatePdf(batchId, date);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"daily-study-register.pdf\"")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf);
     }
 
     public record BatchUpdateRequest(
@@ -165,12 +277,16 @@ public class SessionUpdateController {
     public record StudentEntryRequest(
             @NotNull UUID studentId,
             @Size(max = 160) String extractedStudentName,
-            @NotBlank @Size(max = 500) String topics,
-            @NotBlank @Size(max = 2000) String sessionCovered,
+            @Size(max = 500) String topics,
+            @Size(max = 2000) String sessionCovered,
             @Size(max = 1000) String homework,
             @Size(max = 500) String tamilTopics,
             @Size(max = 2000) String tamilSessionCovered,
-            BigDecimal confidenceScore
+            BigDecimal confidenceScore,
+            List<DailyStudyActivity> activities,
+            DailyStudyVerificationStatus verificationStatus,
+            DailyStudyInputMethod inputMethod,
+            @Size(max = 1000) String remarks
     ) {
     }
 
@@ -179,7 +295,22 @@ public class SessionUpdateController {
             UUID classSessionId,
             LocalDate updateDate,
             SessionUpdateMode mode,
+            Boolean saveAsDraft,
             @NotEmpty @Valid List<StudentEntryRequest> entries
+    ) {
+    }
+
+    public record ParseMessageRequest(
+            @NotBlank @Size(max = 6000) String messageText,
+            UUID batchId,
+            LocalDate updateDate,
+            @Size(max = 120) String defaultSubject
+    ) {
+    }
+
+    public record ParentMessagesPreviewRequest(
+            LocalDate updateDate,
+            @NotEmpty List<DailyStudyDtos.ParentPreviewEntryCommand> entries
     ) {
     }
 

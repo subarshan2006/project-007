@@ -18,6 +18,7 @@ import { ApiError } from '../../shared/api/apiClient';
 import { updateCurrentCentre } from '../../shared/auth/authApi';
 import { fetchStudents, type LinkedGuardianSummary, type StudentDto } from '../students/studentsApi';
 import { type BadgeTone, StatusBadge } from '../../shared/ui/StatusBadge';
+import { ChatbotConsolePanel } from './ChatbotConsolePanel';
 import {
   type DeliveryDashboardResponse,
   type NotificationStatus,
@@ -1263,6 +1264,34 @@ export function WhatsAppLogsView({ onOpenSettings }: { onOpenSettings?: () => vo
           ))}
         </div>
       </section>
+
+      <ChatbotToggleSection />
+    </div>
+  );
+}
+
+function ChatbotToggleSection() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">
+            Parent WhatsApp Chatbot &amp; Staff Handover Inbox
+          </h2>
+          <p className="text-xs text-slate-500">
+            Simulate parent queries (Attendance, Fees, Homework, Study, Leave) and review staff handover requests.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+        >
+          {open ? 'Hide Chatbot Console' : 'Open Chatbot Console'}
+        </button>
+      </div>
+      {open && <ChatbotConsolePanel />}
     </div>
   );
 }

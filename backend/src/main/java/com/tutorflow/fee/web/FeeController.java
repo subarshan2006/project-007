@@ -286,6 +286,48 @@ public class FeeController {
         return ResponseEntity.ok(reminderService.runDueReminders(asOfDate, upcomingWindowDays));
     }
 
+    @GetMapping("/reminders/config")
+    @PreAuthorize("hasAuthority('FEES_VIEW_ALL') or hasAuthority('FEES_MANAGE')")
+    @Operation(summary = "Get fee reminder schedule rules, quiet hours, and max reminders cap")
+    public ResponseEntity<FeeDtos.FeeReminderConfigDto> getReminderConfig() {
+        return ResponseEntity.ok(reminderService.getConfig());
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/reminders/config")
+    @PreAuthorize("hasAuthority('FEES_MANAGE') or hasAuthority('SETTINGS_MANAGE')")
+    @Operation(summary = "Update fee reminder schedule rules and quiet hours")
+    public ResponseEntity<FeeDtos.FeeReminderConfigDto> updateReminderConfig(
+            @RequestBody FeeDtos.FeeReminderConfigDto req
+    ) {
+        return ResponseEntity.ok(reminderService.updateConfig(req));
+    }
+
+    @PostMapping("/invoices/{invoiceId}/pause-reminders")
+    @PreAuthorize("hasAuthority('FEES_MANAGE')")
+    @Operation(summary = "Pause or resume reminders for a specific invoice")
+    public ResponseEntity<FeeDtos.InvoiceDto> pauseInvoiceReminders(
+            @PathVariable UUID invoiceId,
+            @RequestBody PauseRemindersRequest req
+    ) {
+        return ResponseEntity.ok(reminderService.pauseInvoiceReminders(invoiceId, req.paused(), req.reason()));
+    }
+
+    @PostMapping("/invoices/{invoiceId}/extend-due-date")
+    @PreAuthorize("hasAuthority('FEES_MANAGE')")
+    @Operation(summary = "Extend due date for a student's invoice")
+    public ResponseEntity<FeeDtos.InvoiceDto> extendInvoiceDueDate(
+            @PathVariable UUID invoiceId,
+            @Valid @RequestBody ExtendDueDateRequest req
+    ) {
+        return ResponseEntity.ok(reminderService.extendInvoiceDueDate(invoiceId, req.newDueDate(), req.reason()));
+    }
+
+    public record PauseRemindersRequest(boolean paused, @Size(max = 300) String reason) {
+    }
+
+    public record ExtendDueDateRequest(@NotNull LocalDate newDueDate, @Size(max = 300) String reason) {
+    }
+
     // --- Request DTOs ---
 
     public record CreateStructureRequest(
