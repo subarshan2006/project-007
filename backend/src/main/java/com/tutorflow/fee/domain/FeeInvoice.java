@@ -86,6 +86,15 @@ public class FeeInvoice extends BaseTenantEntity {
     @Column(name = "notes", length = 500)
     private String notes;
 
+    @Column(name = "reminders_paused", nullable = false)
+    private boolean remindersPaused = false;
+
+    @Column(name = "reminder_count", nullable = false)
+    private int reminderCount = 0;
+
+    @Column(name = "reminder_pause_reason", length = 300)
+    private String reminderPauseReason;
+
     @Version
     @Column(name = "version", nullable = false)
     private long version;
@@ -256,6 +265,30 @@ public class FeeInvoice extends BaseTenantEntity {
 
     public void setNotes(String notes) {
         this.notes = notes;
+    }
+
+    public boolean isRemindersPaused() {
+        return remindersPaused;
+    }
+
+    public void setRemindersPaused(boolean remindersPaused) {
+        this.remindersPaused = remindersPaused;
+    }
+
+    public int getReminderCount() {
+        return reminderCount;
+    }
+
+    public void setReminderCount(int reminderCount) {
+        this.reminderCount = reminderCount;
+    }
+
+    public String getReminderPauseReason() {
+        return reminderPauseReason;
+    }
+
+    public void setReminderPauseReason(String reminderPauseReason) {
+        this.reminderPauseReason = reminderPauseReason;
     }
 
     public long getVersion() {

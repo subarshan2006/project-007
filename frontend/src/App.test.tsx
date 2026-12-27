@@ -170,7 +170,7 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     expect(screen.getByText('Connection refused')).toBeInTheDocument();
   });
 
-  it('registers centre, activates owner account, logs in, toggles Admin/Tutor modes, and opens Centre Settings', async () => {
+  it('activates owner account, logs in, toggles Admin/Tutor modes, and opens Centre Settings', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
 
@@ -321,28 +321,18 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
 
     render(<App />);
 
-    // 1. Register Centre
-    fireEvent.click(screen.getByRole('tab', { name: /Register Centre/i }));
-    fireEvent.change(screen.getByLabelText(/Centre Name/i), { target: { value: 'Apex Science Academy' } });
-    fireEvent.change(screen.getByLabelText(/Owner Full Name/i), { target: { value: 'Meera Sharma' } });
-    fireEvent.change(screen.getByLabelText(/Owner Email/i), { target: { value: 'meera@apex.in' } });
-    fireEvent.change(screen.getByLabelText(/Centre Phone/i), { target: { value: '+91 9876543210' } });
-    fireEvent.change(screen.getByLabelText(/Centre Address/i), { target: { value: '42 MG Road, Bengaluru' } });
-    fireEvent.change(screen.getByLabelText(/Password \(min 8 chars/i), { target: { value: 'SecretPass123' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Centre Workspace/i }));
+    // 1. Activate account
+    fireEvent.click(screen.getByRole('tab', { name: /Activate Account/i }));
+    fireEvent.change(screen.getByLabelText(/Activation Token/i), { target: { value: 'dev-act-token-123' } });
 
-    await waitFor(() => {
-      expect(screen.getByText(/Activate owner account/i)).toBeInTheDocument();
-    });
-    expect(screen.getByLabelText(/Activation Token/i)).toHaveValue('dev-act-token-123');
-
-    // 2. Activate
+    // 2. Submit activation
     fireEvent.click(screen.getByRole('button', { name: /Activate Account/i }));
     await waitFor(() => {
       expect(screen.getByText(/Account activated for Apex Science Academy/i)).toBeInTheDocument();
     });
 
     // 3. Login
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'meera@apex.in' } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'SecretPass123' } });
     fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
@@ -360,7 +350,7 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     expect(screen.getByText('ADMIN MODE • Centre-Wide')).toBeInTheDocument();
 
     // 5. Open Centre Settings & verify sessions + audit trail render
-    fireEvent.click(screen.getByRole('button', { name: /Centre Settings & Sessions/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Centre Settings & Sessions/i }));
     await waitFor(() => {
       expect(screen.getByText('LOGIN_SUCCEEDED')).toBeInTheDocument();
     });
@@ -961,7 +951,7 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Apex Science Academy — Admin Control Center/i)).toBeInTheDocument();
+      expect(screen.getByText(/Apex Science Academy — Dashboard/i)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Tutors & Access/i }));
@@ -1199,10 +1189,10 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Attendance\s+S5$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Attendance$/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Attendance\s+S5$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Attendance$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Aarav Patel')).toBeInTheDocument();
@@ -1514,10 +1504,10 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^WhatsApp Logs$/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^WhatsApp Logs$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/WhatsApp automation is currently turned off/i)).toBeInTheDocument();
@@ -1765,9 +1755,9 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^WhatsApp Logs$/i })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /^WhatsApp Logs\s+S6$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^WhatsApp Logs$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/WhatsApp Number Connection \(QR\)/i)).toBeInTheDocument();
@@ -2039,10 +2029,10 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Fees & Payments\s+S7$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Fees & Payments$/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Fees & Payments\s+S7$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Fees & Payments$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('RECONCILED')).toBeInTheDocument();
@@ -2057,9 +2047,9 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     // Record partial payment
     fireEvent.click(screen.getByRole('button', { name: /Record Payment/i }));
     fireEvent.change(screen.getByLabelText(/Payment Amount/i), { target: { value: '2000.00' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save Payment Receipt/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save Payment Entry/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Receipt RCPT-202612-0001 recorded/i)).toBeInTheDocument();
+      expect(screen.getByText(/Payment entry RCPT-202612-0001 recorded/i)).toBeInTheDocument();
     });
 
     // Apply waiver adjustment for remaining 1000.00
@@ -2238,10 +2228,10 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Reports & Exports\s+S8$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Reports & Exports$/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reports & Exports\s+S8$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Reports & Exports$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Grade 10 Math')).toBeInTheDocument();
@@ -2391,40 +2381,30 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       if (url.includes('/api/v1/academics/remarks') && method === 'GET') {
         return { ok: true, status: 200, text: async () => JSON.stringify(remarksList) } as Response;
       }
-      if (url.endsWith('/api/v1/academics/remarks/ai-draft') && method === 'POST') {
-        const draft = {
-          id: 'rem-ai-1',
+      if (url.endsWith('/api/v1/academics/remarks') && method === 'POST') {
+        const createdRemark = {
+          id: 'rem-manual-1',
           studentId: 'stud-1',
           studentName: 'Aarav Patel',
           batchId: 'batch-1',
-          authorName: 'AI Academic Assistant',
-          remarkText: 'AI Summary for Aarav Patel: Average score is 88.0% with 100.0% attendance.',
-          aiGenerated: true,
+          authorName: 'Meera Sharma',
+          remarkText: 'Consistent daily practice in Optics sums.',
+          aiGenerated: false,
           aiInsufficientData: false,
-          aiDataPointsCount: 2,
-          aiTrendFlag: 'ON_TRACK',
-          uiDisclosureBadge: 'AI Draft • Review Required',
-          approvalStatus: 'PENDING_REVIEW',
-          approvedByName: null,
-          approvedAt: null,
+          aiDataPointsCount: 0,
+          aiTrendFlag: null,
+          uiDisclosureBadge: null,
+          approvalStatus: 'APPROVED',
+          approvedByName: 'Meera Sharma',
+          approvedAt: '2026-12-09T12:10:00Z',
           rejectionReason: null,
-          parentVisible: false,
+          parentVisible: true,
           deliveredAt: null,
           version: 0,
           createdAt: '2026-12-09T12:10:00Z',
         };
-        remarksList.push(draft);
-        return { ok: true, status: 201, text: async () => JSON.stringify(draft) } as Response;
-      }
-      if (url.endsWith('/api/v1/academics/remarks/rem-ai-1/review') && method === 'POST') {
-        const approved = {
-          ...remarksList[0],
-          approvalStatus: 'APPROVED',
-          approvedByName: 'Meera Sharma',
-          parentVisible: true,
-        };
-        remarksList[0] = approved;
-        return { ok: true, status: 200, text: async () => JSON.stringify(approved) } as Response;
+        remarksList.push(createdRemark);
+        return { ok: true, status: 201, text: async () => JSON.stringify(createdRemark) } as Response;
       }
       if (url.endsWith('/api/v1/announcements') && method === 'GET') {
         return { ok: true, status: 200, text: async () => JSON.stringify(announcementsList) } as Response;
@@ -2490,10 +2470,10 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Academics & AI\s+S9$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Examinations & Remarks$/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Academics & AI\s+S9$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Examinations & Remarks$/i }));
 
     // Create assessment test
     await waitFor(() => {
@@ -2505,18 +2485,15 @@ describe('TutorFlow Sprint 1 Auth & Centre Workspace UI', () => {
       expect(screen.getByText(/Created test "Optics Assessment"/i)).toBeInTheDocument();
     });
 
-    // Generate guarded AI draft and verify Send to Parent stays disabled until human approval
-    fireEvent.click(screen.getByRole('tab', { name: /Progress & AI Review/i }));
+    // Save manual tutor remark without AI weakness flagging
+    fireEvent.click(screen.getByRole('tab', { name: /Progress & Remarks/i }));
     await waitFor(() => {
       expect(screen.getByText('IMPROVING')).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Generate AI Draft/i }));
-    await waitFor(() => {
-      expect(screen.getByText('AI Draft • Review Required')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Send to Parent$/i })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Manual Tutor Remark/i), {
+      target: { value: 'Consistent daily practice in Optics sums.' },
     });
-
-    fireEvent.click(screen.getByRole('button', { name: /Approve AI Summary/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Save Remark$/i }));
     await waitFor(() => {
       expect(screen.getByText('APPROVED')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^Send to Parent$/i })).not.toBeDisabled();

@@ -39,6 +39,18 @@ public class AttendanceRecord extends BaseTenantEntity {
     @Column(name = "remarks", length = 300)
     private String remarks;
 
+    @Column(name = "arrival_time", length = 8)
+    private String arrivalTime;
+
+    @Column(name = "departure_time", length = 8)
+    private String departureTime;
+
+    @Column(name = "early_departure", nullable = false)
+    private boolean earlyDeparture = false;
+
+    @Column(name = "late_arrival", nullable = false)
+    private boolean lateArrival = false;
+
     @Column(name = "marked_by_user_id")
     private UUID markedByUserId;
 
@@ -101,6 +113,38 @@ public class AttendanceRecord extends BaseTenantEntity {
 
     public void setRemarks(String remarks) {
         this.remarks = remarks;
+    }
+
+    public String getArrivalTime() {
+        return arrivalTime;
+    }
+
+    public void setArrivalTime(String arrivalTime) {
+        this.arrivalTime = arrivalTime;
+    }
+
+    public String getDepartureTime() {
+        return departureTime;
+    }
+
+    public void setDepartureTime(String departureTime) {
+        this.departureTime = departureTime;
+    }
+
+    public boolean isEarlyDeparture() {
+        return earlyDeparture;
+    }
+
+    public void setEarlyDeparture(boolean earlyDeparture) {
+        this.earlyDeparture = earlyDeparture;
+    }
+
+    public boolean isLateArrival() {
+        return lateArrival;
+    }
+
+    public void setLateArrival(boolean lateArrival) {
+        this.lateArrival = lateArrival;
     }
 
     public UUID getMarkedByUserId() {

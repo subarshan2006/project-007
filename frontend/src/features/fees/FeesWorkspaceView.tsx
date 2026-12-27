@@ -18,6 +18,7 @@ import { type StudentDto, fetchStudents } from '../students/studentsApi';
 import {
   type AdjustmentType,
   type DiscountType,
+  type FeeReminderConfigDto,
   type FeeReminderDto,
   type FeeStructureDto,
   type InvoiceDto,
@@ -32,7 +33,9 @@ import {
   applyLateFees,
   createDiscount,
   createFeeStructure,
+  extendInvoiceDueDate,
   fetchDiscounts,
+  fetchFeeReminderConfig,
   fetchFeeReminders,
   fetchFeeStructures,
   fetchInvoices,
@@ -40,8 +43,10 @@ import {
   fetchPayments,
   generateMonthlyInvoices,
   markInvoicesPaid,
+  pauseInvoiceReminders,
   recordPayment,
   runFeeReminders,
+  updateFeeReminderConfig,
   updateFeeStructure,
   verifyPayment,
 } from './feesApi';
@@ -107,6 +112,20 @@ export function FeesWorkspaceView() {
   const [adjAmount, setAdjAmount] = useState('');
   const [adjReason, setAdjReason] = useState('');
   const [adjPaymentId, setAdjPaymentId] = useState('');
+
+  // Schedule Rules & Due Extension Modals
+  const [scheduleConfigOpen, setScheduleConfigOpen] = useState(false);
+  const [reminderConfig, setReminderConfig] = useState<FeeReminderConfigDto>({
+    remindersEnabled: true,
+    upcomingDaysBefore: 2,
+    overdueRepeatDays: 2,
+    maxRemindersPerInvoice: 6,
+    quietHoursStart: '21:00',
+    quietHoursEnd: '08:00',
+  });
+  const [extendTargetInvoice, setExtendTargetInvoice] = useState<InvoiceDto | null>(null);
+  const [extendDueDate, setExtendDueDate] = useState('');
+  const [extendReason, setExtendReason] = useState('');
 
   // Fee Structure Create Form
   const [strBatchId, setStrBatchId] = useState('');
@@ -234,8 +253,8 @@ export function FeesWorkspaceView() {
       );
       setFeedback({
         tone: 'present',
-        text: `Receipt ${created.receiptNumber} recorded (${created.verificationStatus})${
-          !payPendingVerify && paySendWhatsAppReceipt ? ' — WhatsApp receipt queued.' : '.'
+        text: `Payment entry ${created.receiptNumber} recorded (${created.verificationStatus})${
+          !payPendingVerify && paySendWhatsAppReceipt ? ' — WhatsApp payment confirmation queued.' : '.'
         }`,
       });
       setPaymentTargetInvoice(null);
@@ -265,7 +284,7 @@ export function FeesWorkspaceView() {
       );
       setFeedback({
         tone: 'present',
-        text: `Receipt ${updated.receiptNumber} marked ${updated.verificationStatus}.`,
+        text: `Payment entry ${updated.receiptNumber} marked ${updated.verificationStatus}.`,
       });
       await loadWorkspace();
     } catch (err) {
@@ -417,7 +436,7 @@ export function FeesWorkspaceView() {
       setFeedback({
         tone: 'present',
         text: `Marked ${res.markedCount} invoice(s) as PAID (${currency} ${res.totalCollected.toFixed(2)} collected)${
-          bulkSendWhatsApp ? ' — WhatsApp receipts queued in parent language.' : '.'
+          bulkSendWhatsApp ? ' — WhatsApp payment confirmations queued in parent language.' : '.'
         }`,
       });
       await loadWorkspace();
@@ -472,6 +491,19 @@ export function FeesWorkspaceView() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-xs font-semibold text-[var(--tf-navy-800)] hover:bg-[var(--tf-bg-subtle)] disabled:opacity-60"
               >
                 Apply Overdue Late Fees
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void fetchFeeReminderConfig()
+                    .then(setReminderConfig)
+                    .catch(() => {});
+                  setScheduleConfigOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-xs font-semibold text-[var(--tf-navy-800)] hover:bg-[var(--tf-bg-subtle)]"
+              >
+                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                Reminder Schedule Rules
               </button>
             </>
           )}
@@ -669,7 +701,7 @@ export function FeesWorkspaceView() {
                     checked={bulkSendWhatsApp}
                     onChange={(e) => setBulkSendWhatsApp(e.target.checked)}
                   />
-                  Send WhatsApp Receipt
+                  Send WhatsApp Confirmation
                 </label>
                 <button
                   type="button"
@@ -751,6 +783,9 @@ export function FeesWorkspaceView() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge tone={INVOICE_STATUS_TONE[inv.status]}>{inv.status}</StatusBadge>
+                      {inv.remindersPaused && (
+                        <StatusBadge tone="late">Reminders Paused</StatusBadge>
+                      )}
                       {canRecordPayment && inv.balanceAmount > 0 && inv.status !== 'VOID' && (
                         <button
                           type="button"
@@ -762,6 +797,34 @@ export function FeesWorkspaceView() {
                         >
                           Record Payment
                         </button>
+                      )}
+                      {canManageFees && inv.balanceAmount > 0 && inv.status !== 'VOID' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={working}
+                            onClick={() => {
+                              setWorking(true);
+                              void pauseInvoiceReminders(inv.id, !inv.remindersPaused, inv.remindersPaused ? '' : 'Paused by Admin')
+                                .then(() => loadWorkspace())
+                                .finally(() => setWorking(false));
+                            }}
+                            className="rounded-lg border border-[var(--tf-border-input)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--tf-navy-800)] hover:bg-slate-50"
+                          >
+                            {inv.remindersPaused ? 'Resume Reminders' : 'Pause Reminders'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExtendTargetInvoice(inv);
+                              setExtendDueDate(inv.dueDate);
+                              setExtendReason('');
+                            }}
+                            className="rounded-lg border border-[var(--tf-border-input)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--tf-navy-800)] hover:bg-slate-50"
+                          >
+                            Extend Due Date
+                          </button>
+                        </>
                       )}
                       {canAdjustPayment && inv.status !== 'VOID' && (
                         <button
@@ -815,12 +878,12 @@ export function FeesWorkspaceView() {
         </section>
       )}
 
-      {/* TAB 2: Payments & Receipts */}
+      {/* TAB 2: Manual Payments Ledger */}
       {tab === 'payments' && (
         <section className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-5 space-y-4">
           <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--tf-navy-800)]">
             <Receipt className="h-4 w-4 text-[var(--tf-blue-600)]" aria-hidden="true" />
-            Immutable Payment Receipts Ledger
+            Manual Payment Status Ledger
           </h2>
           {payments.length > 0 ? (
             <div className="space-y-3">
@@ -885,7 +948,7 @@ export function FeesWorkspaceView() {
             </div>
           ) : (
             <div className="rounded-lg border border-dashed border-[var(--tf-border-input)] py-8 text-center text-sm text-[var(--tf-text-muted)]">
-              No payment receipts recorded yet.
+              No payment entries recorded yet.
             </div>
           )}
         </section>
@@ -1190,7 +1253,7 @@ export function FeesWorkspaceView() {
                 checked={!payPendingVerify && paySendWhatsAppReceipt}
                 onChange={(e) => setPaySendWhatsAppReceipt(e.target.checked)}
               />
-              Send WhatsApp payment confirmation receipt to guardian
+              Send WhatsApp payment confirmation to guardian
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1205,7 +1268,7 @@ export function FeesWorkspaceView() {
                 disabled={working}
                 className="rounded-lg bg-[var(--tf-mode-primary)] px-4 py-1.5 text-xs font-semibold text-white"
               >
-                Save Payment Receipt
+                Save Payment Entry
               </button>
             </div>
           </form>
@@ -1241,7 +1304,7 @@ export function FeesWorkspaceView() {
             {(adjType === 'REFUND' || adjType === 'REVERSAL') && (
               <div>
                 <label htmlFor="adj-payment" className="block text-xs font-semibold">
-                  Target Payment Receipt
+                  Target Payment Entry
                 </label>
                 <select
                   id="adj-payment"
@@ -1250,7 +1313,7 @@ export function FeesWorkspaceView() {
                   onChange={(e) => setAdjPaymentId(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
                 >
-                  <option value="">Select receipt…</option>
+                  <option value="">Select payment entry…</option>
                   {payments
                     .filter(
                       (p) =>
@@ -1308,6 +1371,180 @@ export function FeesWorkspaceView() {
                 className="rounded-lg bg-[var(--tf-navy-800)] px-4 py-1.5 text-xs font-semibold text-white"
               >
                 Apply Adjustment
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {scheduleConfigOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Fee Reminder Schedule Rules"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setWorking(true);
+              void updateFeeReminderConfig(reminderConfig)
+                .then((saved) => {
+                  setReminderConfig(saved);
+                  setScheduleConfigOpen(false);
+                  setFeedback({ tone: 'present', text: 'Updated automatic fee reminder schedule rules.' });
+                })
+                .finally(() => setWorking(false));
+            }}
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl space-y-3 text-xs"
+          >
+            <h3 className="text-base font-bold text-[var(--tf-navy-900)]">
+              Fee Reminder Schedule Rules
+            </h3>
+            <p className="text-slate-600">
+              Defaults: 2 days before due date, on due date, 2 days after due date, and every 2 days thereafter while unpaid.
+            </p>
+            <label className="flex items-center gap-2 font-semibold">
+              <input
+                type="checkbox"
+                checked={reminderConfig.remindersEnabled}
+                onChange={(e) => setReminderConfig({ ...reminderConfig, remindersEnabled: e.target.checked })}
+              />
+              Enable Automatic Fee Reminders
+            </label>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <div>
+                <label className="block font-semibold mb-1">Days Before Due Date</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={14}
+                  value={reminderConfig.upcomingDaysBefore}
+                  onChange={(e) => setReminderConfig({ ...reminderConfig, upcomingDaysBefore: Number(e.target.value) })}
+                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Overdue Repeat (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={14}
+                  value={reminderConfig.overdueRepeatDays}
+                  onChange={(e) => setReminderConfig({ ...reminderConfig, overdueRepeatDays: Number(e.target.value) })}
+                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Max Reminders / Invoice</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={reminderConfig.maxRemindersPerInvoice}
+                  onChange={(e) => setReminderConfig({ ...reminderConfig, maxRemindersPerInvoice: Number(e.target.value) })}
+                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="block font-semibold mb-1">Quiet Start</label>
+                  <input
+                    type="text"
+                    value={reminderConfig.quietHoursStart}
+                    onChange={(e) => setReminderConfig({ ...reminderConfig, quietHoursStart: e.target.value })}
+                    className="w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Quiet End</label>
+                  <input
+                    type="text"
+                    value={reminderConfig.quietHoursEnd}
+                    onChange={(e) => setReminderConfig({ ...reminderConfig, quietHoursEnd: e.target.value })}
+                    className="w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setScheduleConfigOpen(false)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={working}
+                className="rounded-lg bg-[var(--tf-mode-primary)] px-4 py-1.5 font-semibold text-white"
+              >
+                Save Schedule Rules
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {extendTargetInvoice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Extend Invoice Due Date"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setWorking(true);
+              void extendInvoiceDueDate(extendTargetInvoice.id, extendDueDate, extendReason)
+                .then(() => {
+                  setExtendTargetInvoice(null);
+                  setFeedback({ tone: 'present', text: `Due date extended for ${extendTargetInvoice.studentName}.` });
+                  return loadWorkspace();
+                })
+                .finally(() => setWorking(false));
+            }}
+            className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl space-y-3 text-xs"
+          >
+            <h3 className="text-base font-bold text-[var(--tf-navy-900)]">
+              Extend Due Date — {extendTargetInvoice.studentName}
+            </h3>
+            <div>
+              <label className="block font-semibold mb-1">New Due Date *</label>
+              <input
+                type="date"
+                required
+                value={extendDueDate}
+                onChange={(e) => setExtendDueDate(e.target.value)}
+                className="w-full rounded border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Extension Note</label>
+              <input
+                type="text"
+                value={extendReason}
+                onChange={(e) => setExtendReason(e.target.value)}
+                placeholder="Parent requested extension..."
+                className="w-full rounded border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setExtendTargetInvoice(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={working}
+                className="rounded-lg bg-[var(--tf-mode-primary)] px-4 py-1.5 font-semibold text-white"
+              >
+                Save New Due Date
               </button>
             </div>
           </form>

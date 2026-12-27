@@ -113,6 +113,11 @@ public class TenantService {
     }
 
     @Transactional(readOnly = true)
+    public long countCentres() {
+        return tenantRepository.count();
+    }
+
+    @Transactional(readOnly = true)
     public List<TenantProfileDto> listActiveCentres() {
         return tenantRepository.findByStatus(TenantStatus.ACTIVE).stream()
                 .map(tenant -> TenantProfileDto.from(

@@ -32,5 +32,7 @@ management:
 tutorflow:
   auth:
     expose-dev-tokens: false
+  single-centre:
+    enabled: ${TUTORFLOW_SINGLE_CENTRE_ENABLED:true}
   startup:
     fail-on-missing-env: true

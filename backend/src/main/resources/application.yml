@@ -125,3 +125,5 @@ tutorflow:
     ocr-enabled: ${TUTORFLOW_OCR_ENABLED:true}
   startup:
     fail-on-missing-env: true
+  single-centre:
+    enabled: ${TUTORFLOW_SINGLE_CENTRE_ENABLED:false}

@@ -4,8 +4,10 @@ import com.tutorflow.common.error.ApiException;
 import com.tutorflow.common.error.ErrorCode;
 import com.tutorflow.notification.service.NotificationDtos;
 import com.tutorflow.notification.service.NotificationService;
+import com.tutorflow.notification.service.ParentChatbotService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,13 +23,23 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/webhooks/whatsapp")
-@Tag(name = "WhatsApp Webhooks", description = "Verified webhook verification & idempotent status ingestion")
+@Tag(name = "WhatsApp Webhooks", description = "Verified webhook verification, status ingestion & parent chatbot")
 public class WhatsAppWebhookController {
 
     private final NotificationService notificationService;
+    private final ParentChatbotService parentChatbotService;
+
+    @Autowired
+    public WhatsAppWebhookController(
+            NotificationService notificationService,
+            ParentChatbotService parentChatbotService
+    ) {
+        this.notificationService = notificationService;
+        this.parentChatbotService = parentChatbotService;
+    }
 
     public WhatsAppWebhookController(NotificationService notificationService) {
-        this.notificationService = notificationService;
+        this(notificationService, null);
     }
 
     @GetMapping
@@ -44,7 +56,7 @@ public class WhatsAppWebhookController {
     }
 
     @PostMapping
-    @Operation(summary = "Ingest signed WhatsApp Cloud API delivery status webhooks idempotently")
+    @Operation(summary = "Ingest signed WhatsApp Cloud API delivery status webhooks & inbound parent chatbot messages")
     public ResponseEntity<NotificationDtos.WebhookProcessingSummary> receiveWebhook(
             @RequestHeader(name = "X-Hub-Signature-256", required = false) String signature,
             @RequestBody byte[] rawBody
@@ -52,6 +64,10 @@ public class WhatsAppWebhookController {
         if (!notificationService.verifyWebhookSignature(rawBody, signature)) {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "Invalid WhatsApp webhook HMAC signature.");
         }
-        return ResponseEntity.ok(notificationService.ingestWebhookPayload(rawBody));
+        NotificationDtos.WebhookProcessingSummary summary = notificationService.ingestWebhookPayload(rawBody);
+        if (parentChatbotService != null) {
+            parentChatbotService.handleInboundWebhookMessages(rawBody);
+        }
+        return ResponseEntity.ok(summary);
     }
 }

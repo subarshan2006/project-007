@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../../shared/api/apiClient';
 import { useAuth } from '../../shared/auth/AuthContext';
+import { enqueueOfflineOperation, isOfflineNetworkError } from '../../shared/offline/offlineQueue';
 import { useWorkspaceMode } from '../../shared/theme/ModeContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
 import { type BatchDto, type ClassSessionDto, fetchBatches, fetchClassSessions } from '../batches/batchesApi';
@@ -69,7 +70,21 @@ export function AttendanceWorkspaceView({
   const [sheet, setSheet] = useState<SessionAttendanceSheetDto | null>(null);
   const [loadingSheet, setLoadingSheet] = useState(false);
 
-  const [draftMarks, setDraftMarks] = useState<Record<string, { status: AttendanceStatus | null; remarks: string }>>({});
+  const [draftMarks, setDraftMarks] = useState<
+    Record<
+      string,
+      {
+        status: AttendanceStatus | null;
+        remarks: string;
+        arrivalTime: string;
+        departureTime: string;
+        earlyDeparture: boolean;
+        lateArrival: boolean;
+      }
+    >
+  >({});
+  const [studentSearch, setStudentSearch] = useState('');
+  const [notifyArrivalDeparture, setNotifyArrivalDeparture] = useState(false);
   const [bulkConfirmArmed, setBulkConfirmArmed] = useState(false);
   const [finalizeKey, setFinalizeKey] = useState<string>(() => generateIdempotencyKey());
   const [submitting, setSubmitting] = useState(false);
@@ -147,11 +162,25 @@ export function AttendanceWorkspaceView({
     try {
       const loaded = await fetchSessionAttendanceSheet(sessionId);
       setSheet(loaded);
-      const nextMarks: Record<string, { status: AttendanceStatus | null; remarks: string }> = {};
+      const nextMarks: Record<
+        string,
+        {
+          status: AttendanceStatus | null;
+          remarks: string;
+          arrivalTime: string;
+          departureTime: string;
+          earlyDeparture: boolean;
+          lateArrival: boolean;
+        }
+      > = {};
       for (const row of loaded.rows) {
         nextMarks[row.studentId] = {
           status: row.status ?? null,
           remarks: row.remarks ?? '',
+          arrivalTime: row.arrivalTime ?? '',
+          departureTime: row.departureTime ?? '',
+          earlyDeparture: Boolean(row.earlyDeparture),
+          lateArrival: Boolean(row.lateArrival),
         };
       }
       setDraftMarks(nextMarks);
@@ -232,10 +261,23 @@ export function AttendanceWorkspaceView({
     }
   }, [activeTab, historyMode, historyBatchId, historyStudentId, historyFrom, historyTo]);
 
+  const emptyMark = {
+    status: null as AttendanceStatus | null,
+    remarks: '',
+    arrivalTime: '',
+    departureTime: '',
+    earlyDeparture: false,
+    lateArrival: false,
+  };
+
   const updateStudentMark = (studentId: string, status: AttendanceStatus) => {
     setDraftMarks((prev) => ({
       ...prev,
-      [studentId]: { status, remarks: prev[studentId]?.remarks ?? '' },
+      [studentId]: {
+        ...(prev[studentId] ?? emptyMark),
+        status,
+        lateArrival: status === 'LATE' ? true : (prev[studentId]?.lateArrival ?? false),
+      },
     }));
     setFinalizeKey(generateIdempotencyKey());
   };
@@ -243,7 +285,23 @@ export function AttendanceWorkspaceView({
   const updateStudentRemarks = (studentId: string, remarks: string) => {
     setDraftMarks((prev) => ({
       ...prev,
-      [studentId]: { status: prev[studentId]?.status ?? null, remarks },
+      [studentId]: { ...(prev[studentId] ?? emptyMark), remarks },
+    }));
+    setFinalizeKey(generateIdempotencyKey());
+  };
+
+  const updateStudentTiming = (
+    studentId: string,
+    patch: Partial<{
+      arrivalTime: string;
+      departureTime: string;
+      earlyDeparture: boolean;
+      lateArrival: boolean;
+    }>
+  ) => {
+    setDraftMarks((prev) => ({
+      ...prev,
+      [studentId]: { ...(prev[studentId] ?? emptyMark), ...patch },
     }));
     setFinalizeKey(generateIdempotencyKey());
   };
@@ -254,8 +312,8 @@ export function AttendanceWorkspaceView({
       const updated = { ...prev };
       for (const row of sheet.rows) {
         updated[row.studentId] = {
+          ...(prev[row.studentId] ?? emptyMark),
           status: 'PRESENT',
-          remarks: prev[row.studentId]?.remarks ?? '',
         };
       }
       return updated;
@@ -272,19 +330,27 @@ export function AttendanceWorkspaceView({
     if (!sheet) return [];
     return sheet.rows
       .filter((row) => draftMarks[row.studentId]?.status != null)
-      .map((row) => ({
-        studentId: row.studentId,
-        status: draftMarks[row.studentId]!.status!,
-        remarks: draftMarks[row.studentId]?.remarks?.trim() || undefined,
-      }));
+      .map((row) => {
+        const m = draftMarks[row.studentId]!;
+        return {
+          studentId: row.studentId,
+          status: m.status!,
+          remarks: m.remarks.trim() || undefined,
+          arrivalTime: m.arrivalTime.trim() || undefined,
+          departureTime: m.departureTime.trim() || undefined,
+          earlyDeparture: m.earlyDeparture,
+          lateArrival: m.lateArrival,
+          notifyArrivalDeparture,
+        };
+      });
   };
 
   const handleSaveDraft = async () => {
     if (!sheet) return;
     setSubmitting(true);
     setBanner(null);
+    const entries = buildSubmittedEntries();
     try {
-      const entries = buildSubmittedEntries();
       const res = await saveAttendanceDraft(sheet.session.id, {
         expectedVersion: sheet.attendanceVersion,
         entries,
@@ -295,10 +361,25 @@ export function AttendanceWorkspaceView({
         text: `Draft saved (${res.totalProcessed} marked). No parent alerts queued until finalization.`,
       });
     } catch (err) {
-      setBanner({
-        tone: 'absent',
-        text: err instanceof ApiError ? err.message : 'Unable to save draft attendance.',
-      });
+      if (isOfflineNetworkError(err)) {
+        await enqueueOfflineOperation({
+          dedupKey: `attendance:${sheet.session.id}`,
+          operationType: 'ATTENDANCE_BULK',
+          label: `Attendance draft (${sheet.session.batchName} • ${sheet.session.sessionDate})`,
+          endpoint: `/api/v1/attendance/sessions/${encodeURIComponent(sheet.session.id)}/draft`,
+          method: 'POST',
+          payload: { expectedVersion: sheet.attendanceVersion, entries },
+        });
+        setBanner({
+          tone: 'present',
+          text: `Offline mode: saved ${entries.length} attendance mark(s) locally. They will sync automatically when online.`,
+        });
+      } else {
+        setBanner({
+          tone: 'absent',
+          text: err instanceof ApiError ? err.message : 'Unable to save draft attendance.',
+        });
+      }
     } finally {
       setSubmitting(false);
     }
@@ -562,6 +643,30 @@ export function AttendanceWorkspaceView({
                 </div>
               )}
 
+              {/* Search & Arrival/Departure Notification Bar */}
+              {sheet.rows.length > 0 && (
+                <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <input
+                    type="search"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Search student in roster…"
+                    aria-label="Search student in attendance sheet"
+                    className="w-full sm:w-64 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#4F46E5] focus:bg-white focus:outline-none"
+                  />
+                  {sheet.canMark && (
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-[#0F172A]">
+                      <input
+                        type="checkbox"
+                        checked={notifyArrivalDeparture}
+                        onChange={(e) => setNotifyArrivalDeparture(e.target.checked)}
+                      />
+                      Send optional Arrival/Departure WhatsApp updates
+                    </label>
+                  )}
+                </div>
+              )}
+
               {/* Eligible Roster Rows */}
               <div className="rounded-xl border border-[var(--tf-border-subtle)] bg-white overflow-hidden">
                 {sheet.rows.length === 0 ? (
@@ -570,8 +675,17 @@ export function AttendanceWorkspaceView({
                   </div>
                 ) : (
                   <div className="divide-y divide-[var(--tf-border-subtle)]">
-                    {sheet.rows.map((row) => {
-                      const mark = draftMarks[row.studentId] ?? { status: null, remarks: '' };
+                    {sheet.rows
+                      .filter((row) => {
+                        const q = studentSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          row.fullName.toLowerCase().includes(q) ||
+                          row.admissionNumber.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((row) => {
+                      const mark = draftMarks[row.studentId] ?? emptyMark;
                       return (
                         <div key={row.studentId} className="p-4 flex flex-wrap items-center justify-between gap-3">
                           <div>
@@ -585,6 +699,13 @@ export function AttendanceWorkspaceView({
                             <div className="text-xs text-[var(--tf-text-muted)]">
                               {row.grade} • Eligible from {row.enrolledFrom}
                               {row.enrolledTo ? ` to ${row.enrolledTo}` : ''}
+                              {(row.arrivalTime || row.departureTime) && (
+                                <span className="ml-2 font-mono text-[#4F46E5]">
+                                  {row.arrivalTime ? `In ${row.arrivalTime}` : ''}
+                                  {row.arrivalTime && row.departureTime ? ' • ' : ''}
+                                  {row.departureTime ? `Out ${row.departureTime}` : ''}
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -599,7 +720,7 @@ export function AttendanceWorkspaceView({
                                       type="button"
                                       aria-pressed={selected}
                                       onClick={() => updateStudentMark(row.studentId, st)}
-                                      className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                      className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                                         selected
                                           ? 'bg-[var(--tf-mode-primary)] text-white'
                                           : 'text-[var(--tf-text-secondary)] hover:text-[var(--tf-text-primary)]'
@@ -611,12 +732,36 @@ export function AttendanceWorkspaceView({
                                 })}
                               </div>
                               <input
+                                type="time"
+                                aria-label={`Arrival time for ${row.fullName}`}
+                                title="Arrival time"
+                                value={mark.arrivalTime}
+                                onChange={(e) => updateStudentTiming(row.studentId, { arrivalTime: e.target.value })}
+                                className="rounded-lg border border-[var(--tf-border-input)] px-2 py-1 text-xs font-mono"
+                              />
+                              <input
+                                type="time"
+                                aria-label={`Departure time for ${row.fullName}`}
+                                title="Departure time"
+                                value={mark.departureTime}
+                                onChange={(e) => updateStudentTiming(row.studentId, { departureTime: e.target.value })}
+                                className="rounded-lg border border-[var(--tf-border-input)] px-2 py-1 text-xs font-mono"
+                              />
+                              <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B]">
+                                <input
+                                  type="checkbox"
+                                  checked={mark.earlyDeparture}
+                                  onChange={(e) => updateStudentTiming(row.studentId, { earlyDeparture: e.target.checked })}
+                                />
+                                Early Dep.
+                              </label>
+                              <input
                                 type="text"
                                 aria-label={`Remarks for ${row.fullName}`}
                                 placeholder="Remarks…"
                                 value={mark.remarks}
                                 onChange={(e) => updateStudentRemarks(row.studentId, e.target.value)}
-                                className="w-40 rounded-lg border border-[var(--tf-border-input)] px-2.5 py-1 text-xs"
+                                className="w-36 rounded-lg border border-[var(--tf-border-input)] px-2.5 py-1 text-xs"
                               />
                             </div>
                           ) : (

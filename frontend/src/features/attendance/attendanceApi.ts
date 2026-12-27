@@ -11,6 +11,10 @@ export interface AttendanceRecordDto {
   sessionDate: string;
   status: AttendanceStatus;
   remarks?: string | null;
+  arrivalTime?: string | null;
+  departureTime?: string | null;
+  earlyDeparture?: boolean;
+  lateArrival?: boolean;
   markedByUserId?: string | null;
   markedAt: string;
   finalized: boolean;
@@ -44,6 +48,10 @@ export interface SessionStudentRowDto {
   enrolledTo?: string | null;
   status?: AttendanceStatus | null;
   remarks?: string | null;
+  arrivalTime?: string | null;
+  departureTime?: string | null;
+  earlyDeparture?: boolean;
+  lateArrival?: boolean;
   finalized: boolean;
   version?: number | null;
   markedAt?: string | null;
@@ -167,6 +175,11 @@ export interface SubmitAttendancePayload {
     studentId: string;
     status: AttendanceStatus;
     remarks?: string;
+    arrivalTime?: string;
+    departureTime?: string;
+    earlyDeparture?: boolean;
+    lateArrival?: boolean;
+    notifyArrivalDeparture?: boolean;
   }>;
 }
 

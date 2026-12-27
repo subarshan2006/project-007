@@ -434,6 +434,50 @@ public class TutorAccountService {
         return loadSingleTutorAccount(tenantId, targetUserId);
     }
 
+    @Transactional
+    public TutorAccountDto updateTutorProfile(
+            AuthenticatedPrincipal actor,
+            UUID userId,
+            UpdateTutorProfileCommand cmd
+    ) {
+        UUID tenantId = TenantContextHolder.requireTenantId();
+        membershipRepository.findByTenantIdAndUserId(tenantId, userId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Centre member not found."));
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "User not found."));
+
+        if (StringUtils.hasText(cmd.fullName())) {
+            user.setFullName(cmd.fullName().trim());
+        }
+        if (cmd.phone() != null) {
+            user.setPhone(StringUtils.hasText(cmd.phone()) ? cmd.phone().trim() : null);
+        }
+        userRepository.save(user);
+
+        BatchDtos.TutorDto existingTutor = tutorDirectoryService.mapTutorsByUserId(tenantId).get(userId);
+        if (existingTutor != null || (cmd.subjects() != null && !cmd.subjects().isEmpty())) {
+            tutorDirectoryService.findOrCreateTutorForUser(new TutorDirectoryService.CreateTutorCommand(
+                    user.getId(),
+                    user.getFullName(),
+                    user.getEmail(),
+                    user.getPhone(),
+                    cmd.subjects()
+            ));
+        }
+
+        auditRecorder.record(
+                tenantId,
+                actor.userId(),
+                "TUTOR_PROFILE_UPDATED",
+                "USER",
+                userId.toString(),
+                null,
+                Map.of("fullName", user.getFullName())
+        );
+
+        return loadSingleTutorAccount(tenantId, userId);
+    }
+
     private TutorAccountDto loadSingleTutorAccount(UUID tenantId, UUID userId) {
         TenantMembership membership = membershipRepository.findByTenantIdAndUserId(tenantId, userId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Member not found."));
@@ -697,6 +741,13 @@ public class TutorAccountService {
     public record UpdatePermissionsCommand(
             Set<String> roles,
             List<PermissionOverrideItemDto> permissionOverrides
+    ) {
+    }
+
+    public record UpdateTutorProfileCommand(
+            String fullName,
+            String phone,
+            List<String> subjects
     ) {
     }
 }

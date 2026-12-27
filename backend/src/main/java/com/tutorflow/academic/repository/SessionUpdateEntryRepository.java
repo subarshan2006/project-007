@@ -17,4 +17,9 @@ public interface SessionUpdateEntryRepository extends JpaRepository<SessionUpdat
             UUID tenantId,
             Collection<UUID> sessionUpdateIds
     );
+
+    List<SessionUpdateEntry> findTop50ByTenantIdAndStudentIdOrderByCreatedAtDesc(
+            UUID tenantId,
+            UUID studentId
+    );
 }

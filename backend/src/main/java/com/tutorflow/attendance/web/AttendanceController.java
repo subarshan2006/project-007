@@ -124,7 +124,16 @@ public class AttendanceController {
         List<AttendanceService.EntryCommand> entries = request.entries() == null
                 ? List.of()
                 : request.entries().stream()
-                .map(e -> new AttendanceService.EntryCommand(e.studentId(), e.status(), e.remarks()))
+                .map(e -> new AttendanceService.EntryCommand(
+                        e.studentId(),
+                        e.status(),
+                        e.remarks(),
+                        e.arrivalTime(),
+                        e.departureTime(),
+                        e.earlyDeparture(),
+                        e.lateArrival(),
+                        e.notifyArrivalDeparture()
+                ))
                 .toList();
         return new AttendanceService.SubmitAttendanceCommand(
                 request.expectedVersion(),
@@ -137,7 +146,12 @@ public class AttendanceController {
     public record AttendanceEntryRequest(
             @NotNull UUID studentId,
             @NotNull AttendanceStatus status,
-            @Size(max = 300) String remarks
+            @Size(max = 300) String remarks,
+            @Size(max = 8) String arrivalTime,
+            @Size(max = 8) String departureTime,
+            Boolean earlyDeparture,
+            Boolean lateArrival,
+            Boolean notifyArrivalDeparture
     ) {
     }
 

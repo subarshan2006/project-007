@@ -103,6 +103,32 @@ export interface AcademicHook {
   ready: boolean;
 }
 
+export interface LiveMetrics {
+  todayPresent: number;
+  todayAbsent: number;
+  todayLate: number;
+  todayLeave: number;
+  monthlyExpectedFees: string;
+  monthlyCollectedFees: string;
+  monthlyPendingFees: string;
+  pendingDailyStudyCount: number;
+  upcomingExamsCount: number;
+  pendingParentCommunications: number;
+  failedWhatsAppCount: number;
+  recentAnnouncementsCount: number;
+  feeFollowUpsCount: number;
+  attendancePendingCount: number;
+}
+
+export interface DashboardChartsData {
+  attendanceTrend: Array<{ label: string; presentRate: number; presentCount: number; totalCount: number }>;
+  monthlyFeeCollection: Array<{ month: string; expected: number; collected: number }>;
+  admissionTrend: Array<{ month: string; admissions: number }>;
+  batchAttendance: Array<{ batchName: string; attendanceRate: number; presentCount: number; totalCount: number }>;
+  dailyStudyCompletion: Array<{ label: string; sessionsTotal: number; updatesSubmitted: number; completionRate: number }>;
+  monthlyIncomeExpenses: Array<{ month: string; income: number; expenses: number }>;
+}
+
 export interface AdminDashboardDto {
   centre: CentreSummary;
   studentStats: {
@@ -132,6 +158,8 @@ export interface AdminDashboardDto {
     notifications: NotificationHook;
   };
   recentActivity: AuditLogView[];
+  liveMetrics?: LiveMetrics;
+  charts?: DashboardChartsData;
 }
 
 export interface TutorDashboardDto {
@@ -229,5 +257,15 @@ export function disableTutorAccount(
 export function reactivateTutorAccount(userId: string): Promise<TutorAccountDto> {
   return apiFetch<TutorAccountDto>(`/api/v1/centre/tutors/${userId}/reactivate`, {
     method: 'POST',
+  });
+}
+
+export function updateTutorProfile(
+  userId: string,
+  payload: { fullName?: string; phone?: string; subjects?: string[] }
+): Promise<TutorAccountDto> {
+  return apiFetch<TutorAccountDto>(`/api/v1/centre/tutors/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
   });
 }

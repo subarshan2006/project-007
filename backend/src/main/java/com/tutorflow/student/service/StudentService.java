@@ -62,7 +62,11 @@ public class StudentService {
     private final AuditRecorder auditRecorder;
     private final IdempotencyService idempotencyService;
     private final ObjectProvider<StudentBatchTabPort> batchTabPortProvider;
+    private final ObjectProvider<StudentBatchFilterPort> batchFilterPortProvider;
+    private final ObjectProvider<StudentFeeFilterPort> feeFilterPortProvider;
     private final ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider;
+    private final ObjectProvider<StudentDailyStudyTabPort> dailyStudyTabPortProvider;
+    private final ObjectProvider<StudentHomeworkTabPort> homeworkTabPortProvider;
     private final ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider;
     private final ObjectProvider<StudentFeeTabPort> feeTabPortProvider;
     private final ObjectProvider<StudentFeeRegistrationPort> feeRegistrationPortProvider;
@@ -78,7 +82,11 @@ public class StudentService {
             AuditRecorder auditRecorder,
             IdempotencyService idempotencyService,
             ObjectProvider<StudentBatchTabPort> batchTabPortProvider,
+            ObjectProvider<StudentBatchFilterPort> batchFilterPortProvider,
+            ObjectProvider<StudentFeeFilterPort> feeFilterPortProvider,
             ObjectProvider<StudentAttendanceTabPort> attendanceTabPortProvider,
+            ObjectProvider<StudentDailyStudyTabPort> dailyStudyTabPortProvider,
+            ObjectProvider<StudentHomeworkTabPort> homeworkTabPortProvider,
             ObjectProvider<StudentCommunicationTabPort> communicationTabPortProvider,
             ObjectProvider<StudentFeeTabPort> feeTabPortProvider,
             ObjectProvider<StudentFeeRegistrationPort> feeRegistrationPortProvider,
@@ -93,7 +101,11 @@ public class StudentService {
         this.auditRecorder = auditRecorder;
         this.idempotencyService = idempotencyService;
         this.batchTabPortProvider = batchTabPortProvider;
+        this.batchFilterPortProvider = batchFilterPortProvider;
+        this.feeFilterPortProvider = feeFilterPortProvider;
         this.attendanceTabPortProvider = attendanceTabPortProvider;
+        this.dailyStudyTabPortProvider = dailyStudyTabPortProvider;
+        this.homeworkTabPortProvider = homeworkTabPortProvider;
         this.communicationTabPortProvider = communicationTabPortProvider;
         this.feeTabPortProvider = feeTabPortProvider;
         this.feeRegistrationPortProvider = feeRegistrationPortProvider;
@@ -117,7 +129,9 @@ public class StudentService {
             return replay.get();
         }
 
-        String admissionNumber = cmd.admissionNumber().trim();
+        String admissionNumber = StringUtils.hasText(cmd.admissionNumber())
+                ? cmd.admissionNumber().trim()
+                : generateNextStudentId(tenantId);
         if (studentRepository.existsByTenantIdAndAdmissionNumberIgnoreCase(tenantId, admissionNumber)) {
             throw new ApiException(
                     ErrorCode.CONFLICT,
@@ -133,10 +147,18 @@ public class StudentService {
         student.setFullName(cmd.fullName().trim());
         student.setAdmissionNumber(admissionNumber);
         student.setSchoolName(StringUtils.hasText(cmd.schoolName()) ? cmd.schoolName().trim() : null);
+        student.setEducationBoard(StringUtils.hasText(cmd.educationBoard()) ? cmd.educationBoard().trim() : null);
         student.setGrade(cmd.grade().trim());
         student.setSubjects(normalizeSubjects(cmd.subjects()));
+        student.setAssignedTutorId(cmd.assignedTutorId());
         student.setJoiningDate(cmd.joiningDate());
         student.setDateOfBirth(cmd.dateOfBirth());
+        student.setAlternativeContactNumber(StringUtils.hasText(cmd.alternativeContactNumber())
+                ? cmd.alternativeContactNumber().trim() : null);
+        student.setPreferredLanguage(normalizeLanguage(cmd.preferredLanguage()));
+        if (cmd.notificationPreferences() != null) {
+            student.setNotificationPreferences(cmd.notificationPreferences());
+        }
         student.setStatus(StudentStatus.ACTIVE);
         student.setNotes(StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : null);
         student.setMonthlyFeeAmount(cmd.monthlyFeeAmount() != null
@@ -239,12 +261,70 @@ public class StudentService {
             int page,
             int size
     ) {
+        return listStudents(query, status, grade, subject, null, null, null, scope, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<StudentDtos.StudentDto> listStudents(
+            String query,
+            StudentStatus status,
+            String grade,
+            String subject,
+            UUID batchId,
+            UUID tutorId,
+            String feeStatus,
+            String scope,
+            int page,
+            int size
+    ) {
         UUID tenantId = TenantContextHolder.requireTenantId();
         Pageable pageable = PageResponse.boundedPageable(page, size, Sort.by(Sort.Direction.ASC, "fullName"));
 
-        Set<UUID> scopedStudentIds = resolveScopedStudentIdsIfRestricted(tenantId, scope);
-        if (scopedStudentIds != null && scopedStudentIds.isEmpty()) {
+        Set<UUID> constrainedIds = resolveScopedStudentIdsIfRestricted(tenantId, scope);
+        if (constrainedIds != null && constrainedIds.isEmpty()) {
             return PageResponse.from(Page.empty(pageable));
+        }
+
+        if (batchId != null) {
+            StudentBatchFilterPort batchFilter = batchFilterPortProvider != null
+                    ? batchFilterPortProvider.getIfAvailable()
+                    : null;
+            if (batchFilter != null) {
+                constrainedIds = intersectIds(constrainedIds, batchFilter.findStudentIdsInBatch(tenantId, batchId));
+                if (constrainedIds.isEmpty()) {
+                    return PageResponse.from(Page.empty(pageable));
+                }
+            }
+        }
+
+        if (tutorId != null) {
+            Set<UUID> tutorMatchingIds = new LinkedHashSet<>();
+            studentRepository.findByTenantIdOrderByFullNameAsc(tenantId).stream()
+                    .filter(s -> tutorId.equals(s.getAssignedTutorId()))
+                    .map(Student::getId)
+                    .forEach(tutorMatchingIds::add);
+            StudentBatchFilterPort batchFilter = batchFilterPortProvider != null
+                    ? batchFilterPortProvider.getIfAvailable()
+                    : null;
+            if (batchFilter != null) {
+                tutorMatchingIds.addAll(batchFilter.findStudentIdsForTutor(tenantId, tutorId));
+            }
+            constrainedIds = intersectIds(constrainedIds, tutorMatchingIds);
+            if (constrainedIds.isEmpty()) {
+                return PageResponse.from(Page.empty(pageable));
+            }
+        }
+
+        if (StringUtils.hasText(feeStatus)) {
+            StudentFeeFilterPort feeFilter = feeFilterPortProvider != null
+                    ? feeFilterPortProvider.getIfAvailable()
+                    : null;
+            if (feeFilter != null) {
+                constrainedIds = intersectIds(constrainedIds, feeFilter.findStudentIdsByFeeStatus(tenantId, feeStatus));
+                if (constrainedIds.isEmpty()) {
+                    return PageResponse.from(Page.empty(pageable));
+                }
+            }
         }
 
         List<UUID> subjectFilteredIds = null;
@@ -255,13 +335,14 @@ public class StudentService {
                 return PageResponse.from(Page.empty(pageable));
             }
         }
+        final Set<UUID> finalConstrainedIds = constrainedIds;
         final List<UUID> matchingSubjectIds = subjectFilteredIds;
 
         Specification<Student> spec = (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("tenantId"), tenantId));
-            if (scopedStudentIds != null) {
-                predicates.add(root.get("id").in(scopedStudentIds));
+            if (finalConstrainedIds != null) {
+                predicates.add(root.get("id").in(finalConstrainedIds));
             }
             if (status != null) {
                 predicates.add(cb.equal(root.get("status"), status));
@@ -290,6 +371,51 @@ public class StudentService {
         return PageResponse.from(pageResult.map(s ->
                 StudentDtos.StudentDto.from(s, guardiansByStudent.getOrDefault(s.getId(), List.of()))
         ));
+    }
+
+    @Transactional(readOnly = true)
+    public List<StudentDtos.DuplicateCandidate> findDuplicateCandidates(String fullName, String phone) {
+        UUID tenantId = TenantContextHolder.requireTenantId();
+        Map<UUID, StudentDtos.DuplicateCandidate> matches = new LinkedHashMap<>();
+        String normalizedName = StringUtils.hasText(fullName)
+                ? fullName.trim().toLowerCase(Locale.ROOT) : null;
+
+        if (normalizedName != null && normalizedName.length() >= 2) {
+            for (Student s : studentRepository.findByTenantIdOrderByFullNameAsc(tenantId)) {
+                if (s.getFullName().trim().equalsIgnoreCase(normalizedName)) {
+                    matches.put(s.getId(), new StudentDtos.DuplicateCandidate(
+                            s.getId(), s.getFullName(), s.getAdmissionNumber(), s.getGrade(),
+                            s.getStatus(), "Matching student name"
+                    ));
+                }
+            }
+        }
+
+        if (StringUtils.hasText(phone)) {
+            String digits = phone.replaceAll("[^0-9]", "");
+            if (digits.length() >= 8) {
+                String tail = digits.length() > 10 ? digits.substring(digits.length() - 10) : digits;
+                List<Guardian> matchingGuardians = guardianRepository.findAll((root, cq, cb) -> cb.and(
+                        cb.equal(root.get("tenantId"), tenantId),
+                        cb.like(root.get("normalizedPrimaryPhone"), "%" + tail)
+                ));
+                if (!matchingGuardians.isEmpty()) {
+                    List<UUID> gIds = matchingGuardians.stream().map(Guardian::getId).toList();
+                    List<StudentGuardian> links = studentGuardianRepository.findByTenantIdAndGuardianIdIn(tenantId, gIds);
+                    if (!links.isEmpty()) {
+                        Set<UUID> stuIds = links.stream().map(StudentGuardian::getStudentId).collect(Collectors.toSet());
+                        for (Student s : studentRepository.findByTenantIdAndIdIn(tenantId, stuIds)) {
+                            matches.putIfAbsent(s.getId(), new StudentDtos.DuplicateCandidate(
+                                    s.getId(), s.getFullName(), s.getAdmissionNumber(), s.getGrade(),
+                                    s.getStatus(), "Matching parent WhatsApp/phone"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        return List.copyOf(matches.values());
     }
 
     @Transactional(readOnly = true)
@@ -381,17 +507,33 @@ public class StudentService {
         if (cmd.schoolName() != null) {
             student.setSchoolName(StringUtils.hasText(cmd.schoolName()) ? cmd.schoolName().trim() : null);
         }
+        if (cmd.educationBoard() != null) {
+            student.setEducationBoard(StringUtils.hasText(cmd.educationBoard()) ? cmd.educationBoard().trim() : null);
+        }
         if (StringUtils.hasText(cmd.grade())) {
             student.setGrade(cmd.grade().trim());
         }
         if (cmd.subjects() != null) {
             student.setSubjects(normalizeSubjects(cmd.subjects()));
         }
+        if (cmd.assignedTutorId() != null) {
+            student.setAssignedTutorId(cmd.assignedTutorId());
+        }
         LocalDate nextJoining = cmd.joiningDate() != null ? cmd.joiningDate() : student.getJoiningDate();
         LocalDate nextDob = cmd.dateOfBirth() != null ? cmd.dateOfBirth() : student.getDateOfBirth();
         validateDates(nextJoining, nextDob);
         student.setJoiningDate(nextJoining);
         student.setDateOfBirth(nextDob);
+        if (cmd.alternativeContactNumber() != null) {
+            student.setAlternativeContactNumber(StringUtils.hasText(cmd.alternativeContactNumber())
+                    ? cmd.alternativeContactNumber().trim() : null);
+        }
+        if (StringUtils.hasText(cmd.preferredLanguage())) {
+            student.setPreferredLanguage(normalizeLanguage(cmd.preferredLanguage()));
+        }
+        if (cmd.notificationPreferences() != null) {
+            student.setNotificationPreferences(cmd.notificationPreferences());
+        }
 
         if (cmd.notes() != null) {
             student.setNotes(StringUtils.hasText(cmd.notes()) ? cmd.notes().trim() : null);
@@ -644,14 +786,30 @@ public class StudentService {
                 : null;
         StudentDtos.AcademicTabSection academicTab = academicTabPort != null
                 ? academicTabPort.buildAcademicTabForStudent(tenantId, studentId)
-                : new StudentDtos.AcademicTabSection("Sprint 9", 0, List.of(), List.of());
+                : new StudentDtos.AcademicTabSection("Academics", 0, List.of(), List.of());
+
+        StudentDailyStudyTabPort dailyStudyTabPort = dailyStudyTabPortProvider != null
+                ? dailyStudyTabPortProvider.getIfAvailable()
+                : null;
+        StudentDtos.DailyStudyTabSection dailyStudyTab = dailyStudyTabPort != null
+                ? dailyStudyTabPort.buildDailyStudyTabForStudent(tenantId, studentId)
+                : new StudentDtos.DailyStudyTabSection(0, List.of());
+
+        StudentHomeworkTabPort homeworkTabPort = homeworkTabPortProvider != null
+                ? homeworkTabPortProvider.getIfAvailable()
+                : null;
+        StudentDtos.HomeworkTabSection homeworkTab = homeworkTabPort != null
+                ? homeworkTabPort.buildHomeworkTabForStudent(tenantId, studentId)
+                : new StudentDtos.HomeworkTabSection(0, List.of());
 
         return new StudentDtos.StudentProfileResponse(
                 studentDto,
                 guardians,
                 lifecycleHistory,
-                new StudentDtos.BatchTabSection("Sprint 3", batchItems),
+                new StudentDtos.BatchTabSection("Batches", batchItems),
                 attendanceTab,
+                dailyStudyTab,
+                homeworkTab,
                 feeTab,
                 academicTab,
                 communicationTab
@@ -779,6 +937,42 @@ public class StudentService {
                 .orElseThrow(() -> new IllegalStateException("Authenticated tenant context is missing."));
     }
 
+    String generateNextStudentId(UUID tenantId) {
+        long seq = studentRepository.countByTenantId(tenantId) + 1;
+        String candidate = String.format("ST%03d", seq);
+        while (studentRepository.existsByTenantIdAndAdmissionNumberIgnoreCase(tenantId, candidate)) {
+            seq++;
+            candidate = String.format("ST%03d", seq);
+        }
+        return candidate;
+    }
+
+    private static Set<UUID> intersectIds(Set<UUID> existing, Set<UUID> next) {
+        if (existing == null) {
+            return next != null ? new LinkedHashSet<>(next) : Set.of();
+        }
+        if (next == null || next.isEmpty()) {
+            return Set.of();
+        }
+        Set<UUID> intersection = new LinkedHashSet<>(existing);
+        intersection.retainAll(next);
+        return intersection;
+    }
+
+    private static String normalizeLanguage(String lang) {
+        if (!StringUtils.hasText(lang)) {
+            return "en";
+        }
+        String norm = lang.trim().toLowerCase(Locale.ROOT);
+        if ("ta".equals(norm) || "tamil".equals(norm)) {
+            return "ta";
+        }
+        if ("tanglish".equals(norm)) {
+            return "tanglish";
+        }
+        return "en";
+    }
+
     private static Map<String, Object> snapshot(Student s) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("fullName", s.getFullName());
@@ -852,10 +1046,15 @@ public class StudentService {
             String fullName,
             String admissionNumber,
             String schoolName,
+            String educationBoard,
             String grade,
             List<String> subjects,
+            UUID assignedTutorId,
             LocalDate joiningDate,
             LocalDate dateOfBirth,
+            String alternativeContactNumber,
+            String preferredLanguage,
+            Map<String, Boolean> notificationPreferences,
             String notes,
             BigDecimal monthlyFeeAmount,
             Integer feeDueDay,
@@ -871,10 +1070,30 @@ public class StudentService {
                 LocalDate joiningDate,
                 LocalDate dateOfBirth,
                 String notes,
+                BigDecimal monthlyFeeAmount,
+                Integer feeDueDay,
+                Boolean autoGenerateFee,
                 List<InitialGuardianAttachment> guardians
         ) {
-            this(fullName, admissionNumber, schoolName, grade, subjects, joiningDate,
-                    dateOfBirth, notes, null, null, Boolean.TRUE, guardians);
+            this(fullName, admissionNumber, schoolName, null, grade, subjects, null,
+                    joiningDate, dateOfBirth, null, "en", null, notes,
+                    monthlyFeeAmount, feeDueDay, autoGenerateFee, guardians);
+        }
+
+        public CreateStudentCommand(
+                String fullName,
+                String admissionNumber,
+                String schoolName,
+                String grade,
+                List<String> subjects,
+                LocalDate joiningDate,
+                LocalDate dateOfBirth,
+                String notes,
+                List<InitialGuardianAttachment> guardians
+        ) {
+            this(fullName, admissionNumber, schoolName, null, grade, subjects, null,
+                    joiningDate, dateOfBirth, null, "en", null, notes,
+                    null, null, Boolean.TRUE, guardians);
         }
     }
 
@@ -882,14 +1101,36 @@ public class StudentService {
             String fullName,
             String admissionNumber,
             String schoolName,
+            String educationBoard,
             String grade,
             List<String> subjects,
+            UUID assignedTutorId,
             LocalDate joiningDate,
             LocalDate dateOfBirth,
+            String alternativeContactNumber,
+            String preferredLanguage,
+            Map<String, Boolean> notificationPreferences,
             String notes,
             BigDecimal monthlyFeeAmount,
             Integer feeDueDay,
             Boolean autoGenerateFee
     ) {
+        public UpdateStudentCommand(
+                String fullName,
+                String admissionNumber,
+                String schoolName,
+                String grade,
+                List<String> subjects,
+                LocalDate joiningDate,
+                LocalDate dateOfBirth,
+                String notes,
+                BigDecimal monthlyFeeAmount,
+                Integer feeDueDay,
+                Boolean autoGenerateFee
+        ) {
+            this(fullName, admissionNumber, schoolName, null, grade, subjects, null,
+                    joiningDate, dateOfBirth, null, null, null, notes,
+                    monthlyFeeAmount, feeDueDay, autoGenerateFee);
+        }
     }
 }

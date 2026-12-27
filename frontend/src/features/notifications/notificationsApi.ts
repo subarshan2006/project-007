@@ -251,3 +251,65 @@ export function queueStudentWhatsAppMessages(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface ChatbotReplyDto {
+  senderPhone: string;
+  guardianVerified: boolean;
+  guardianName: string | null;
+  studentId: string | null;
+  studentName: string | null;
+  command: string;
+  replyText: string;
+  tamilVoiceSummaryScript: string | null;
+  handoverOpened: boolean;
+}
+
+export interface ChatbotHandoverDto {
+  sessionId: string;
+  guardianId: string;
+  guardianName: string;
+  guardianPhone: string;
+  studentId: string | null;
+  studentName: string | null;
+  state: string;
+  lastCommand: string | null;
+  note: string | null;
+  handoverOpen: boolean;
+  updatedAt: string;
+}
+
+export interface StudentLeaveRequestDto {
+  id: string;
+  studentId: string;
+  studentName: string;
+  leaveDate: string;
+  reason: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface ChatbotInboxDto {
+  openHandovers: ChatbotHandoverDto[];
+  leaveRequests: StudentLeaveRequestDto[];
+}
+
+export function simulateParentChatbot(payload: {
+  phone: string;
+  messageText: string;
+}): Promise<ChatbotReplyDto> {
+  return apiFetch<ChatbotReplyDto>('/api/v1/chatbot/simulate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchChatbotInbox(): Promise<ChatbotInboxDto> {
+  return apiFetch<ChatbotInboxDto>('/api/v1/chatbot/inbox');
+}
+
+export function resolveChatbotHandover(sessionId: string, replyNote?: string): Promise<ChatbotHandoverDto> {
+  return apiFetch<ChatbotHandoverDto>(`/api/v1/chatbot/handovers/${encodeURIComponent(sessionId)}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ replyNote }),
+  });
+}

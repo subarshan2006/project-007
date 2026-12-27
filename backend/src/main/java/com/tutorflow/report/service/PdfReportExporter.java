@@ -2,6 +2,9 @@ package com.tutorflow.report.service;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 
@@ -13,17 +16,20 @@ import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
+import com.lowagie.text.pdf.BaseFont;
+import com.lowagie.text.pdf.FontSelector;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfWriter;
 import com.tutorflow.common.error.ApiException;
 import com.tutorflow.common.error.ErrorCode;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 /**
- * Renders branded `#0F2744` Deep Navy PDF reports with repeating multi-page table headers,
- * zebra `#EFF6FF` rows, centre timezone footer, and explicit empty-state handling.
+ * Renders branded `#0F2744` Deep Navy PDF reports with Tamil Unicode embedding when available,
+ * repeating multi-page table headers, zebra `#EFF6FF` rows, and centre timezone footer.
  */
 @Component
 public class PdfReportExporter {
@@ -49,6 +55,7 @@ public class PdfReportExporter {
             Font summaryFont = FontFactory.getFont(FontFactory.HELVETICA, 9, TEXT_DARK);
             Font thFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8, Color.WHITE);
             Font tdFont = FontFactory.getFont(FontFactory.HELVETICA, 8, TEXT_DARK);
+            BaseFont unicodeBase = loadTamilOrUnicodeBaseFont();
 
             // Branded #0F2744 Top Header Banner
             PdfPTable banner = new PdfPTable(1);
@@ -57,18 +64,18 @@ public class PdfReportExporter {
             bannerCell.setBackgroundColor(BRAND_NAVY_900);
             bannerCell.setPadding(12);
             bannerCell.setBorder(Rectangle.NO_BORDER);
-            bannerCell.addElement(new Phrase(model.centreName() + " • TutorFlow Reports", brandFont));
-            bannerCell.addElement(new Phrase(model.title(), titleFont));
+            bannerCell.addElement(processMixedText(model.centreName() + " • TutorFlow Reports", brandFont, unicodeBase));
+            bannerCell.addElement(processMixedText(model.title(), titleFont, unicodeBase));
             banner.addCell(bannerCell);
             banner.setSpacingAfter(8f);
             document.add(banner);
 
-            Paragraph meta = new Paragraph(model.subtitle() + " (Timezone: " + model.timezone() + ")", subFont);
+            Paragraph meta = new Paragraph(processMixedText(model.subtitle() + " (Timezone: " + model.timezone() + ")", subFont, unicodeBase));
             meta.setSpacingAfter(6f);
             document.add(meta);
 
             for (String line : model.summaryLines()) {
-                Paragraph p = new Paragraph("• " + line, summaryFont);
+                Paragraph p = new Paragraph(processMixedText("• " + line, summaryFont, unicodeBase));
                 p.setSpacingAfter(2f);
                 document.add(p);
             }
@@ -92,7 +99,7 @@ public class PdfReportExporter {
                 table.setHeaderRows(1); // Repeats #0F2744 header cleanly on multi-page overflow
 
                 for (String header : model.headers()) {
-                    PdfPCell hCell = new PdfPCell(new Phrase(header, thFont));
+                    PdfPCell hCell = new PdfPCell(processMixedText(header, thFont, unicodeBase));
                     hCell.setBackgroundColor(BRAND_NAVY_900);
                     hCell.setBorderColor(BRAND_NAVY_800);
                     hCell.setPadding(6);
@@ -105,7 +112,7 @@ public class PdfReportExporter {
                     for (int c = 0; c < model.headers().size(); c++) {
                         Object raw = c < row.size() ? row.get(c) : "";
                         String text = raw != null ? raw.toString() : "";
-                        PdfPCell dCell = new PdfPCell(new Phrase(text, tdFont));
+                        PdfPCell dCell = new PdfPCell(processMixedText(text, tdFont, unicodeBase));
                         dCell.setBackgroundColor(rowBg);
                         dCell.setBorderColor(BORDER_SLATE);
                         dCell.setPadding(5);
@@ -152,5 +159,46 @@ public class PdfReportExporter {
             footer.addCell(right);
             footer.writeSelectedRows(0, -1, document.left(), document.bottom() - 8, writer.getDirectContent());
         }
+    }
+
+    public static Phrase processMixedText(String text, Font primaryFont, BaseFont unicodeBase) {
+        String safe = text != null ? text : "";
+        if (unicodeBase == null) {
+            return new Phrase(safe, primaryFont);
+        }
+        FontSelector selector = new FontSelector();
+        selector.addFont(primaryFont);
+        selector.addFont(new Font(unicodeBase, primaryFont.getSize(), primaryFont.getStyle(), primaryFont.getColor()));
+        return selector.process(safe);
+    }
+
+    public static BaseFont loadTamilOrUnicodeBaseFont() {
+        for (String cp : List.of("fonts/NotoSansTamil-Regular.ttf", "fonts/Tamil-Regular.ttf")) {
+            try {
+                ClassPathResource res = new ClassPathResource(cp);
+                if (res.exists()) {
+                    try (InputStream is = res.getInputStream()) {
+                        byte[] bytes = is.readAllBytes();
+                        return BaseFont.createFont(cp, BaseFont.IDENTITY_H, BaseFont.EMBEDDED, true, bytes, null);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        for (String sys : List.of(
+                "/System/Library/Fonts/Supplemental/Tamil Sangam MN.ttc,0",
+                "/System/Library/Fonts/Supplemental/Tamil MN.ttc,0",
+                "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
+                "/usr/share/fonts/truetype/lohit-tamil/Lohit-Tamil.ttf"
+        )) {
+            try {
+                String filePart = sys.contains(",") ? sys.substring(0, sys.indexOf(',')) : sys;
+                if (Files.isReadable(Path.of(filePart))) {
+                    return BaseFont.createFont(sys, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
     }
 }

@@ -59,11 +59,58 @@ async function forwardStatusWebhook({ messageId, status, timestamp }) {
   }
 }
 
+async function forwardInboundWebhook({ messageId, fromPhone, textBody, timestamp }) {
+  const payload = JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: 'whatsapp-qr-bridge',
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              messages: [
+                {
+                  id: messageId,
+                  from: fromPhone,
+                  timestamp,
+                  type: 'text',
+                  text: { body: textBody },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const signature =
+    'sha256=' +
+    crypto.createHmac('sha256', webhookSecret).update(payload, 'utf8').digest('hex');
+
+  const res = await fetch(`${backendBaseUrl}/api/v1/webhooks/whatsapp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Hub-Signature-256': signature,
+    },
+    body: payload,
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    logger.warn({ status: res.status, fromPhone, body }, 'Backend inbound chatbot webhook returned non-2xx');
+  }
+}
+
 const socketFactory = createBaileysSocketFactory({ sessionsDir, logger });
 const sessionManager = new WhatsAppSessionManager({
   sessionsDir,
   socketFactory,
   onMessageStatusUpdate: forwardStatusWebhook,
+  onInboundMessage: forwardInboundWebhook,
   logger,
 });
 const server = createBridgeServer({ sessionManager, bridgeSecret });

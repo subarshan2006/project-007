@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -94,6 +95,25 @@ public class TutorAccountController {
         return ResponseEntity.ok(tutorAccountService.enableSelfAsTutor(
                 actor,
                 request != null ? request.subjects() : null
+        ));
+    }
+
+    @PatchMapping("/tutors/{userId}")
+    @PreAuthorize("hasAuthority('USERS_MANAGE_TUTORS') or hasAuthority('CENTRE_MANAGE')")
+    @Operation(summary = "Update staff/tutor profile name, phone, and subjects")
+    public ResponseEntity<TutorAccountService.TutorAccountDto> updateTutorProfile(
+            @AuthenticationPrincipal AuthenticatedPrincipal actor,
+            @PathVariable UUID userId,
+            @Valid @RequestBody UpdateTutorProfileRequest request
+    ) {
+        return ResponseEntity.ok(tutorAccountService.updateTutorProfile(
+                actor,
+                userId,
+                new TutorAccountService.UpdateTutorProfileCommand(
+                        request.fullName(),
+                        request.phone(),
+                        request.subjects()
+                )
         ));
     }
 
@@ -185,5 +205,12 @@ public class TutorAccountController {
     }
 
     public record DisableTutorRequest(UUID replacementTutorId) {
+    }
+
+    public record UpdateTutorProfileRequest(
+            @Size(min = 2, max = 160) String fullName,
+            @Size(max = 32) String phone,
+            List<@Size(max = 80) String> subjects
+    ) {
     }
 }

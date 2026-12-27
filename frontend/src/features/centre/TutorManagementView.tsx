@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Edit3,
   KeyRound,
   Plus,
   RefreshCw,
@@ -10,6 +11,7 @@ import {
   UserX,
   Users,
 } from 'lucide-react';
+import { Modal } from '../../components/ui';
 import { ApiError } from '../../shared/api/apiClient';
 import { useAuth } from '../../shared/auth/AuthContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
@@ -27,6 +29,7 @@ import {
   reactivateTutorAccount,
   syncTutorBatches,
   updateTutorPermissions,
+  updateTutorProfile,
 } from '../dashboard/dashboardApi';
 
 export function TutorManagementView() {
@@ -57,6 +60,11 @@ export function TutorManagementView() {
 
   const [disablingTarget, setDisablingTarget] = useState<TutorAccountDto | null>(null);
   const [replacementTutorId, setReplacementTutorId] = useState('');
+
+  const [editingProfileFor, setEditingProfileFor] = useState<TutorAccountDto | null>(null);
+  const [editProfileName, setEditProfileName] = useState('');
+  const [editProfilePhone, setEditProfilePhone] = useState('');
+  const [editProfileSubjects, setEditProfileSubjects] = useState('');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -222,6 +230,34 @@ export function TutorManagementView() {
       setBanner({
         tone: 'absent',
         text: err instanceof ApiError ? err.message : 'Unable to reactivate account.',
+      });
+    }
+  };
+
+  const openProfileEditor = (acct: TutorAccountDto) => {
+    setEditingProfileFor(acct);
+    setEditProfileName(acct.fullName);
+    setEditProfilePhone(acct.phone ?? '');
+    setEditProfileSubjects(acct.subjects.join(', '));
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProfileFor) return;
+    setBanner(null);
+    try {
+      const updated = await updateTutorProfile(editingProfileFor.userId, {
+        fullName: editProfileName,
+        phone: editProfilePhone,
+        subjects: editProfileSubjects.split(',').map((s) => s.trim()).filter(Boolean),
+      });
+      setEditingProfileFor(null);
+      setBanner({ tone: 'present', text: `Updated staff profile for ${updated.fullName}.` });
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof ApiError ? err.message : 'Unable to update staff profile.',
       });
     }
   };
@@ -595,6 +631,14 @@ export function TutorManagementView() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  onClick={() => openProfileEditor(acct)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--tf-border-input)] px-2.5 py-1.5 text-xs font-semibold text-[var(--tf-text-primary)] hover:bg-[var(--tf-bg-subtle)]"
+                >
+                  <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Edit Info
+                </button>
+                <button
+                  type="button"
                   onClick={() => openPermissionEditor(acct)}
                   className="inline-flex items-center gap-1 rounded-lg border border-[var(--tf-border-input)] px-2.5 py-1.5 text-xs font-semibold text-[var(--tf-text-primary)] hover:bg-[var(--tf-bg-subtle)]"
                 >
@@ -651,6 +695,62 @@ export function TutorManagementView() {
           </div>
         ))}
       </div>
+
+      <Modal
+        open={editingProfileFor !== null}
+        onClose={() => setEditingProfileFor(null)}
+        title={`Edit Staff Info — ${editingProfileFor?.fullName ?? ''}`}
+      >
+        <form onSubmit={handleSaveProfile} className="space-y-4">
+          <div>
+            <label htmlFor="edit-staff-name" className="block text-xs font-semibold">Full Name *</label>
+            <input
+              id="edit-staff-name"
+              type="text"
+              required
+              value={editProfileName}
+              onChange={(e) => setEditProfileName(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-staff-phone" className="block text-xs font-semibold">Phone</label>
+            <input
+              id="edit-staff-phone"
+              type="tel"
+              value={editProfilePhone}
+              onChange={(e) => setEditProfilePhone(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-staff-subjects" className="block text-xs font-semibold">Subjects (comma-separated)</label>
+            <input
+              id="edit-staff-subjects"
+              type="text"
+              value={editProfileSubjects}
+              onChange={(e) => setEditProfileSubjects(e.target.value)}
+              placeholder="Mathematics, Physics"
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingProfileFor(null)}
+              className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-[#4F46E5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#4338CA]"
+            >
+              Save Staff Info
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

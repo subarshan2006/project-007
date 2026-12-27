@@ -4,7 +4,10 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import com.tutorflow.common.domain.BaseTenantEntity;
 import jakarta.persistence.Column;
@@ -32,6 +35,9 @@ public class Student extends BaseTenantEntity {
     @Column(name = "school_name", length = 160)
     private String schoolName;
 
+    @Column(name = "education_board", length = 48)
+    private String educationBoard;
+
     @Column(name = "grade", nullable = false, length = 64)
     private String grade;
 
@@ -39,11 +45,24 @@ public class Student extends BaseTenantEntity {
     @Column(name = "subjects", nullable = false, columnDefinition = "jsonb")
     private List<String> subjects = new ArrayList<>();
 
+    @Column(name = "assigned_tutor_id")
+    private UUID assignedTutorId;
+
     @Column(name = "joining_date", nullable = false)
     private LocalDate joiningDate;
 
     @Column(name = "date_of_birth")
     private LocalDate dateOfBirth;
+
+    @Column(name = "alternative_contact_number", length = 32)
+    private String alternativeContactNumber;
+
+    @Column(name = "preferred_language", nullable = false, length = 16)
+    private String preferredLanguage = "en";
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "notification_preferences", nullable = false, columnDefinition = "jsonb")
+    private Map<String, Boolean> notificationPreferences = defaultNotificationPreferences();
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 32)
@@ -70,6 +89,16 @@ public class Student extends BaseTenantEntity {
     @Column(name = "auto_generate_fee", nullable = false)
     private boolean autoGenerateFee = true;
 
+    public static Map<String, Boolean> defaultNotificationPreferences() {
+        Map<String, Boolean> defaults = new LinkedHashMap<>();
+        defaults.put("attendance", true);
+        defaults.put("dailyStudy", true);
+        defaults.put("fees", true);
+        defaults.put("exams", true);
+        defaults.put("announcements", true);
+        return defaults;
+    }
+
     public String getFullName() {
         return fullName;
     }
@@ -94,6 +123,14 @@ public class Student extends BaseTenantEntity {
         this.schoolName = schoolName;
     }
 
+    public String getEducationBoard() {
+        return educationBoard;
+    }
+
+    public void setEducationBoard(String educationBoard) {
+        this.educationBoard = educationBoard;
+    }
+
     public String getGrade() {
         return grade;
     }
@@ -110,6 +147,14 @@ public class Student extends BaseTenantEntity {
         this.subjects = subjects != null ? new ArrayList<>(subjects) : new ArrayList<>();
     }
 
+    public UUID getAssignedTutorId() {
+        return assignedTutorId;
+    }
+
+    public void setAssignedTutorId(UUID assignedTutorId) {
+        this.assignedTutorId = assignedTutorId;
+    }
+
     public LocalDate getJoiningDate() {
         return joiningDate;
     }
@@ -124,6 +169,36 @@ public class Student extends BaseTenantEntity {
 
     public void setDateOfBirth(LocalDate dateOfBirth) {
         this.dateOfBirth = dateOfBirth;
+    }
+
+    public String getAlternativeContactNumber() {
+        return alternativeContactNumber;
+    }
+
+    public void setAlternativeContactNumber(String alternativeContactNumber) {
+        this.alternativeContactNumber = alternativeContactNumber;
+    }
+
+    public String getPreferredLanguage() {
+        return preferredLanguage;
+    }
+
+    public void setPreferredLanguage(String preferredLanguage) {
+        this.preferredLanguage = preferredLanguage != null && !preferredLanguage.isBlank()
+                ? preferredLanguage.trim().toLowerCase()
+                : "en";
+    }
+
+    public Map<String, Boolean> getNotificationPreferences() {
+        return notificationPreferences;
+    }
+
+    public void setNotificationPreferences(Map<String, Boolean> notificationPreferences) {
+        Map<String, Boolean> merged = defaultNotificationPreferences();
+        if (notificationPreferences != null) {
+            merged.putAll(notificationPreferences);
+        }
+        this.notificationPreferences = merged;
     }
 
     public StudentStatus getStatus() {

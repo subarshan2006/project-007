@@ -2,26 +2,38 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   Eye,
+  FileSpreadsheet,
   Plus,
   Search,
+  Upload,
   Users,
 } from 'lucide-react';
+import { Modal } from '../../components/ui';
 import { ApiError } from '../../shared/api/apiClient';
 import { useAuth } from '../../shared/auth/AuthContext';
 import { useWorkspaceMode } from '../../shared/theme/ModeContext';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
+import { type BatchDto, type TutorDto, fetchBatches, fetchTutors } from '../batches/batchesApi';
 import { StudentProfilePanel } from './StudentProfilePanel';
 import {
+  type DuplicateCandidate,
   type GuardianConsentStatus,
   type GuardianDto,
   type GuardianRelationship,
+  type ImportStudentsResponse,
+  type PreferredLanguage,
   type StudentDto,
   type StudentStatus,
   createGuardian,
   createStudent,
+  downloadStudentImportTemplate,
+  exportStudentsFile,
   fetchGuardians,
   fetchStudents,
+  findDuplicateStudents,
+  importStudentsFile,
   updateGuardian,
 } from './studentsApi';
 
@@ -49,7 +61,11 @@ function consentTone(status: GuardianConsentStatus) {
   return 'neutral';
 }
 
-export function StudentsWorkspaceView() {
+export function StudentsWorkspaceView({
+  initialStudentId,
+}: {
+  initialStudentId?: string | null;
+} = {}) {
   const { hasPermission } = useAuth();
   const { mode } = useWorkspaceMode();
   const canViewAllStudents = hasPermission('STUDENT_VIEW_ALL');
@@ -58,15 +74,35 @@ export function StudentsWorkspaceView() {
   const assignedScope = mode === 'tutor' || !canViewAllStudents ? 'ASSIGNED' : 'ALL';
 
   const [subView, setSubView] = useState<SubView>('students');
-  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(initialStudentId ?? null);
+
+  useEffect(() => {
+    if (initialStudentId) {
+      setSelectedStudentId(initialStudentId);
+      setSubView('students');
+    }
+  }, [initialStudentId]);
 
   // Student filters & list
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StudentStatus | ''>('');
   const [gradeFilter, setGradeFilter] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
+  const [batchFilter, setBatchFilter] = useState('');
+  const [tutorFilter, setTutorFilter] = useState('');
+  const [feeStatusFilter, setFeeStatusFilter] = useState('');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [batches, setBatches] = useState<BatchDto[]>([]);
+  const [tutors, setTutors] = useState<TutorDto[]>([]);
   const [students, setStudents] = useState<StudentDto[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(true);
+
+  // Bulk Import / Export
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [skipImportDuplicates, setSkipImportDuplicates] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportStudentsResponse | null>(null);
 
   // Guardians list & filters
   const [guardianQuery, setGuardianQuery] = useState('');
@@ -82,13 +118,17 @@ export function StudentsWorkspaceView() {
   const [fullName, setFullName] = useState('');
   const [admissionNumber, setAdmissionNumber] = useState('');
   const [schoolName, setSchoolName] = useState('');
+  const [educationBoard, setEducationBoard] = useState('');
   const [grade, setGrade] = useState('');
   const [subjectsText, setSubjectsText] = useState('');
+  const [assignedTutorId, setAssignedTutorId] = useState('');
   const [joiningDate, setJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dateOfBirth, setDateOfBirth] = useState('');
+  const [altContact, setAltContact] = useState('');
   const [monthlyFeeAmount, setMonthlyFeeAmount] = useState('');
   const [feeDueDay, setFeeDueDay] = useState('5');
   const [autoGenerateFee, setAutoGenerateFee] = useState(true);
+  const [duplicateWarnings, setDuplicateWarnings] = useState<DuplicateCandidate[]>([]);
   const [guardianAttachMode, setGuardianAttachMode] = useState<'none' | 'existing' | 'new'>('new');
   const [existingGuardianId, setExistingGuardianId] = useState('');
   const [relationship, setRelationship] = useState<GuardianRelationship>('MOTHER');
@@ -97,7 +137,7 @@ export function StudentsWorkspaceView() {
   const [gSecondaryPhone, setGSecondaryPhone] = useState('');
   const [gWhatsappEnabled, setGWhatsappEnabled] = useState(true);
   const [gConsentStatus, setGConsentStatus] = useState<GuardianConsentStatus>('OPTED_IN');
-  const [gPreferredLanguage, setGPreferredLanguage] = useState<'en' | 'ta'>('en');
+  const [gPreferredLanguage, setGPreferredLanguage] = useState<PreferredLanguage>('en');
 
   // Create standalone guardian form
   const [standaloneName, setStandaloneName] = useState('');
@@ -106,7 +146,7 @@ export function StudentsWorkspaceView() {
   const [standaloneEmail, setStandaloneEmail] = useState('');
   const [standaloneWhatsapp, setStandaloneWhatsapp] = useState(true);
   const [standaloneConsent, setStandaloneConsent] = useState<GuardianConsentStatus>('OPTED_IN');
-  const [standaloneLanguage, setStandaloneLanguage] = useState<'en' | 'ta'>('en');
+  const [standaloneLanguage, setStandaloneLanguage] = useState<PreferredLanguage>('en');
 
   const loadStudents = useCallback(async () => {
     setLoadingStudents(true);
@@ -116,6 +156,9 @@ export function StudentsWorkspaceView() {
         status: statusFilter,
         grade: gradeFilter,
         subject: subjectFilter,
+        batchId: batchFilter || undefined,
+        tutorId: tutorFilter || undefined,
+        feeStatus: feeStatusFilter || undefined,
         scope: assignedScope,
         page: 0,
         size: 50,
@@ -129,7 +172,7 @@ export function StudentsWorkspaceView() {
     } finally {
       setLoadingStudents(false);
     }
-  }, [query, statusFilter, gradeFilter, subjectFilter, assignedScope]);
+  }, [query, statusFilter, gradeFilter, subjectFilter, batchFilter, tutorFilter, feeStatusFilter, assignedScope]);
 
   const loadGuardians = useCallback(async () => {
     if (!canLoadGuardians) {
@@ -159,6 +202,107 @@ export function StudentsWorkspaceView() {
   useEffect(() => {
     void loadGuardians();
   }, [loadGuardians]);
+
+  useEffect(() => {
+    if (!showAdvancedFilters && !showCreateStudent) return;
+    if (batches.length > 0 && tutors.length > 0) return;
+    void Promise.all([
+      fetchBatches({ scope: assignedScope, page: 0, size: 100 }).catch(() => ({ items: [] as BatchDto[] })),
+      canViewAllStudents ? fetchTutors().catch(() => [] as TutorDto[]) : Promise.resolve([] as TutorDto[]),
+    ]).then(([bPage, tList]) => {
+      setBatches(bPage.items);
+      setTutors(tList);
+    });
+  }, [showAdvancedFilters, showCreateStudent, assignedScope, canViewAllStudents, batches.length, tutors.length]);
+
+  useEffect(() => {
+    if (!showCreateStudent) {
+      setDuplicateWarnings([]);
+      return;
+    }
+    const nameTrim = fullName.trim();
+    const phoneDigits = gPhone.replace(/[^0-9]/g, '');
+    if (nameTrim.length < 3 && phoneDigits.length < 8) {
+      setDuplicateWarnings([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void findDuplicateStudents({
+        fullName: nameTrim.length >= 3 ? nameTrim : undefined,
+        phone: phoneDigits.length >= 8 ? gPhone : undefined,
+      })
+        .then(setDuplicateWarnings)
+        .catch(() => setDuplicateWarnings([]));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [showCreateStudent, fullName, gPhone]);
+
+  const handleDownloadTemplate = async (format: 'csv' | 'xlsx') => {
+    try {
+      const { blob, filename } = await downloadStudentImportTemplate(format);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename ?? `student-import-template.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof Error ? err.message : 'Unable to download template.',
+      });
+    }
+  };
+
+  const handleExportStudents = async (format: 'csv' | 'xlsx') => {
+    try {
+      const { blob, filename } = await exportStudentsFile({
+        format,
+        query,
+        status: statusFilter,
+        grade: gradeFilter,
+        subject: subjectFilter,
+        batchId: batchFilter || undefined,
+        tutorId: tutorFilter || undefined,
+        feeStatus: feeStatusFilter || undefined,
+        scope: assignedScope,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename ?? `students-export.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof Error ? err.message : 'Unable to export student records.',
+      });
+    }
+  };
+
+  const handleBulkImportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importFile) return;
+    setImporting(true);
+    setBanner(null);
+    try {
+      const res = await importStudentsFile(importFile, skipImportDuplicates);
+      setImportResult(res);
+      setBanner({
+        tone: 'present',
+        text: `Imported ${res.createdCount} student(s) (${res.skippedDuplicatesCount} duplicates skipped, ${res.errorCount} errors).`,
+      });
+      await Promise.all([loadStudents(), loadGuardians()]);
+    } catch (err) {
+      setBanner({
+        tone: 'absent',
+        text: err instanceof ApiError ? err.message : 'Bulk import failed.',
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -198,15 +342,19 @@ export function StudentsWorkspaceView() {
 
       const created = await createStudent({
         fullName,
-        admissionNumber,
+        admissionNumber: admissionNumber.trim() || undefined,
         schoolName: schoolName || undefined,
+        educationBoard: educationBoard || undefined,
         grade,
         subjects: subjectsText
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
+        assignedTutorId: assignedTutorId || undefined,
         joiningDate,
         dateOfBirth: dateOfBirth || undefined,
+        alternativeContactNumber: altContact || undefined,
+        preferredLanguage: gPreferredLanguage,
         monthlyFeeAmount: parsedFee !== undefined && !Number.isNaN(parsedFee) ? parsedFee : undefined,
         feeDueDay: parsedDueDay !== undefined && !Number.isNaN(parsedDueDay) ? parsedDueDay : undefined,
         autoGenerateFee,
@@ -217,12 +365,16 @@ export function StudentsWorkspaceView() {
       setFullName('');
       setAdmissionNumber('');
       setSchoolName('');
+      setEducationBoard('');
       setGrade('');
       setSubjectsText('');
+      setAssignedTutorId('');
       setDateOfBirth('');
+      setAltContact('');
       setMonthlyFeeAmount('');
       setFeeDueDay('5');
       setAutoGenerateFee(true);
+      setDuplicateWarnings([]);
       setGName('');
       setGPhone('');
       setGSecondaryPhone('');
@@ -398,44 +550,156 @@ export function StudentsWorkspaceView() {
                 aria-label="Filter by subject"
                 className="w-32 rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm"
               />
-            </div>
-
-            {canRegisterStudents && (
               <button
                 type="button"
-                onClick={() => setShowCreateStudent((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--tf-mode-primary-hover)]"
+                onClick={() => setShowAdvancedFilters((v) => !v)}
+                className="rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
               >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Register Student
+                {showAdvancedFilters ? 'Hide Filters' : 'More Filters'}
               </button>
-            )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleExportStudents('csv')}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Export CSV
+              </button>
+              {canRegisterStudents && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportResult(null);
+                      setShowImportModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    Bulk Import
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateStudent((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tf-mode-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--tf-mode-primary-hover)]"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Register Student
+                  </button>
+                </>
+              )}
+            </div>
           </div>
+
+          {showAdvancedFilters && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 grid gap-3 sm:grid-cols-3">
+              <select
+                value={batchFilter}
+                onChange={(e) => setBatchFilter(e.target.value)}
+                aria-label="Filter by batch"
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="">All Batches</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.grade})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={tutorFilter}
+                onChange={(e) => setTutorFilter(e.target.value)}
+                aria-label="Filter by tutor"
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="">All Tutors</option>
+                {tutors.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.fullName}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={feeStatusFilter}
+                onChange={(e) => setFeeStatusFilter(e.target.value)}
+                aria-label="Filter by fee status"
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="">All Fee Statuses</option>
+                <option value="PAID">Paid</option>
+                <option value="UNPAID">Unpaid</option>
+                <option value="OVERDUE">Overdue</option>
+              </select>
+            </div>
+          )}
 
           {/* Create Student Form */}
           {showCreateStudent && (
             <form onSubmit={handleCreateStudent} className="rounded-xl border border-[var(--tf-border-subtle)] bg-white p-6 space-y-5">
               <h2 className="text-base font-semibold text-[var(--tf-navy-800)]">Register New Student</h2>
+
+              {duplicateWarnings.length > 0 && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-3 text-xs text-[#92400E] space-y-1"
+                >
+                  <div className="font-semibold">Possible duplicate student record(s) detected:</div>
+                  <ul className="list-disc pl-4">
+                    {duplicateWarnings.map((d) => (
+                      <li key={d.studentId}>
+                        {d.fullName} (#{d.admissionNumber}, {d.grade}) — {d.matchedOn}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className="grid gap-4 sm:grid-cols-3">
                 <div>
                   <label htmlFor="s-name" className="block text-xs font-semibold">Student Name *</label>
                   <input id="s-name" type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label htmlFor="s-adm" className="block text-xs font-semibold">Admission Number *</label>
-                  <input id="s-adm" type="text" required value={admissionNumber} onChange={(e) => setAdmissionNumber(e.target.value)} placeholder="ADM-2026-001" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                  <label htmlFor="s-adm" className="block text-xs font-semibold">Student ID (leave blank to auto-generate)</label>
+                  <input id="s-adm" type="text" value={admissionNumber} onChange={(e) => setAdmissionNumber(e.target.value)} placeholder="Auto (e.g. ST001)" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label htmlFor="s-grade" className="block text-xs font-semibold">Grade / Class *</label>
+                  <label htmlFor="s-grade" className="block text-xs font-semibold">Standard / Grade *</label>
                   <input id="s-grade" type="text" required value={grade} onChange={(e) => setGrade(e.target.value)} placeholder="Grade 10" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label htmlFor="s-school" className="block text-xs font-semibold">School</label>
+                  <label htmlFor="s-school" className="block text-xs font-semibold">School Name</label>
                   <input id="s-school" type="text" value={schoolName} onChange={(e) => setSchoolName(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="s-board" className="block text-xs font-semibold">Education Board</label>
+                  <select id="s-board" value={educationBoard} onChange={(e) => setEducationBoard(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                    <option value="">Select board…</option>
+                    <option value="TN_STATE">Tamil Nadu State Board</option>
+                    <option value="CBSE">CBSE</option>
+                    <option value="ICSE">ICSE</option>
+                    <option value="CUSTOM">Custom</option>
+                  </select>
                 </div>
                 <div>
                   <label htmlFor="s-subjects" className="block text-xs font-semibold">Subjects (comma-separated)</label>
                   <input id="s-subjects" type="text" value={subjectsText} onChange={(e) => setSubjectsText(e.target.value)} placeholder="Mathematics, Physics" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="s-tutor" className="block text-xs font-semibold">Assigned Tutor</label>
+                  <select id="s-tutor" value={assignedTutorId} onChange={(e) => setAssignedTutorId(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                    <option value="">Assign later…</option>
+                    {tutors.map((t) => (
+                      <option key={t.id} value={t.id}>{t.fullName}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="s-alt-contact" className="block text-xs font-semibold">Alternative Contact</label>
+                  <input id="s-alt-contact" type="tel" value={altContact} onChange={(e) => setAltContact(e.target.value)} placeholder="+91 9876500000" className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] px-3 py-2 text-sm" />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -561,11 +825,12 @@ export function StudentsWorkspaceView() {
                       <select
                         id="s-g-lang"
                         value={gPreferredLanguage}
-                        onChange={(e) => setGPreferredLanguage(e.target.value as 'en' | 'ta')}
+                        onChange={(e) => setGPreferredLanguage(e.target.value as PreferredLanguage)}
                         className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm"
                       >
                         <option value="en">English (en)</option>
                         <option value="ta">Tamil — தமிழ் (ta)</option>
+                        <option value="tanglish">Tanglish (tanglish)</option>
                       </select>
                     </div>
                     <div className="flex items-end pb-2 sm:col-span-3">
@@ -737,9 +1002,10 @@ export function StudentsWorkspaceView() {
               </div>
               <div>
                 <label htmlFor="sg-lang" className="block text-xs font-semibold">Parent Language</label>
-                <select id="sg-lang" value={standaloneLanguage} onChange={(e) => setStandaloneLanguage(e.target.value as 'en' | 'ta')} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
+                <select id="sg-lang" value={standaloneLanguage} onChange={(e) => setStandaloneLanguage(e.target.value as PreferredLanguage)} className="mt-1 w-full rounded-lg border border-[var(--tf-border-input)] bg-white px-3 py-2 text-sm">
                   <option value="en">English (en)</option>
                   <option value="ta">Tamil — தமிழ் (ta)</option>
+                  <option value="tanglish">Tanglish (tanglish)</option>
                 </select>
               </div>
               <div className="flex items-end justify-between gap-2 pb-1 sm:col-span-3">
@@ -792,6 +1058,91 @@ export function StudentsWorkspaceView() {
           </div>
         </div>
       )}
+
+      <Modal
+        open={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Bulk Import Students (CSV / Excel)"
+        description="Download the template, fill student & parent rows, and upload without overwriting existing students."
+      >
+        <form onSubmit={handleBulkImportSubmit} className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDownloadTemplate('csv')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Download CSV Template
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadTemplate('xlsx')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+              Download Excel (.xlsx) Template
+            </button>
+          </div>
+
+          <div>
+            <label htmlFor="bulk-import-file" className="block text-xs font-semibold text-[#0F172A]">
+              Upload CSV or XLSX File
+            </label>
+            <input
+              id="bulk-import-file"
+              type="file"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs"
+            />
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-[#0F172A]">
+            <input
+              type="checkbox"
+              checked={skipImportDuplicates}
+              onChange={(e) => setSkipImportDuplicates(e.target.checked)}
+            />
+            Skip rows matching existing student name or parent phone
+          </label>
+
+          {importResult && (
+            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs space-y-1">
+              <div className="font-semibold text-[#0F172A]">
+                Processed {importResult.totalRows} row(s): {importResult.createdCount} created,{' '}
+                {importResult.skippedDuplicatesCount} skipped, {importResult.errorCount} errors
+              </div>
+              {importResult.errors.length > 0 && (
+                <ul className="list-disc pl-4 text-[#DC2626]">
+                  {importResult.errors.map((err) => (
+                    <li key={`${err.rowNumber}-${err.studentName}`}>
+                      Row {err.rowNumber} ({err.studentName}): {err.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowImportModal(false)}
+              className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={!importFile || importing}
+              className="rounded-lg bg-[#4F46E5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#4338CA] disabled:opacity-50"
+            >
+              {importing ? 'Importing…' : 'Start Import'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -1,12 +1,33 @@
 package com.tutorflow.dashboard.service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+import com.tutorflow.academic.domain.AcademicTest;
+import com.tutorflow.academic.domain.Announcement;
+import com.tutorflow.academic.domain.SessionUpdate;
+import com.tutorflow.academic.domain.TestStatus;
+import com.tutorflow.academic.repository.AcademicTestRepository;
+import com.tutorflow.academic.repository.AnnouncementRepository;
+import com.tutorflow.academic.repository.SessionUpdateRepository;
 import com.tutorflow.academic.service.AcademicService;
+import com.tutorflow.attendance.domain.AttendanceRecord;
+import com.tutorflow.attendance.domain.AttendanceStatus;
+import com.tutorflow.attendance.repository.AttendanceRecordRepository;
 import com.tutorflow.audit.service.AuditRecorder;
 import com.tutorflow.batch.domain.BatchStatus;
 import com.tutorflow.batch.domain.TutorStatus;
@@ -15,10 +36,17 @@ import com.tutorflow.batch.service.BatchService;
 import com.tutorflow.batch.service.TutorDirectoryService;
 import com.tutorflow.common.tenant.TenantContext;
 import com.tutorflow.common.tenant.TenantContextHolder;
+import com.tutorflow.fee.domain.FeeInvoice;
+import com.tutorflow.fee.domain.InvoiceStatus;
+import com.tutorflow.fee.domain.Payment;
+import com.tutorflow.fee.domain.VerificationStatus;
+import com.tutorflow.fee.repository.FeeInvoiceRepository;
+import com.tutorflow.fee.repository.PaymentRepository;
 import com.tutorflow.fee.service.FeeBillingService;
 import com.tutorflow.fee.service.FeeDtos;
 import com.tutorflow.notification.service.NotificationDtos;
 import com.tutorflow.notification.service.NotificationService;
+import com.tutorflow.student.domain.Student;
 import com.tutorflow.student.domain.StudentStatus;
 import com.tutorflow.student.repository.StudentRepository;
 import com.tutorflow.tenant.service.TenantProfileDto;
@@ -30,10 +58,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Aggregates live tenant-wide metrics for Admin Mode and strictly assigned-scope metrics for Tutor Mode.
+ * Aggregates live tenant-wide metrics, chart series, and today's activities for Admin Mode,
+ * and strictly assigned-scope metrics for Tutor Mode.
  */
 @Service
 public class DashboardService {
+
+    private static final DateTimeFormatter SHORT_DAY_FMT = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH);
+    private static final DateTimeFormatter SHORT_MONTH_FMT = DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH);
 
     private final TenantService tenantService;
     private final StudentRepository studentRepository;
@@ -41,6 +73,12 @@ public class DashboardService {
     private final TutorDirectoryService tutorDirectoryService;
     private final TimetableService timetableService;
     private final FeeBillingService feeBillingService;
+    private final FeeInvoiceRepository feeInvoiceRepository;
+    private final PaymentRepository paymentRepository;
+    private final AttendanceRecordRepository attendanceRecordRepository;
+    private final SessionUpdateRepository sessionUpdateRepository;
+    private final AcademicTestRepository academicTestRepository;
+    private final AnnouncementRepository announcementRepository;
     private final NotificationService notificationService;
     private final AcademicService academicService;
     private final AuditRecorder auditRecorder;
@@ -53,6 +91,12 @@ public class DashboardService {
             TutorDirectoryService tutorDirectoryService,
             TimetableService timetableService,
             FeeBillingService feeBillingService,
+            FeeInvoiceRepository feeInvoiceRepository,
+            PaymentRepository paymentRepository,
+            AttendanceRecordRepository attendanceRecordRepository,
+            SessionUpdateRepository sessionUpdateRepository,
+            AcademicTestRepository academicTestRepository,
+            AnnouncementRepository announcementRepository,
             NotificationService notificationService,
             AcademicService academicService,
             AuditRecorder auditRecorder,
@@ -64,6 +108,12 @@ public class DashboardService {
         this.tutorDirectoryService = tutorDirectoryService;
         this.timetableService = timetableService;
         this.feeBillingService = feeBillingService;
+        this.feeInvoiceRepository = feeInvoiceRepository;
+        this.paymentRepository = paymentRepository;
+        this.attendanceRecordRepository = attendanceRecordRepository;
+        this.sessionUpdateRepository = sessionUpdateRepository;
+        this.academicTestRepository = academicTestRepository;
+        this.announcementRepository = announcementRepository;
         this.notificationService = notificationService;
         this.academicService = academicService;
         this.auditRecorder = auditRecorder;
@@ -75,12 +125,15 @@ public class DashboardService {
         TenantContext ctx = requireContext();
         UUID tenantId = ctx.tenantId();
         TenantProfileDto centre = tenantService.getCurrentCentre();
+        ZoneId zone = ZoneId.of(centre.timezone());
         LocalDate today = todayInZone(centre.timezone());
+        YearMonth currentMonth = YearMonth.from(today);
 
-        long totalStudents = studentRepository.countByTenantId(tenantId);
-        long activeStudents = studentRepository.countByTenantIdAndStatus(tenantId, StudentStatus.ACTIVE);
-        long inactiveStudents = studentRepository.countByTenantIdAndStatus(tenantId, StudentStatus.INACTIVE);
-        long archivedStudents = studentRepository.countByTenantIdAndStatus(tenantId, StudentStatus.ARCHIVED);
+        List<Student> allStudents = studentRepository.findByTenantIdOrderByFullNameAsc(tenantId);
+        long totalStudents = allStudents.size();
+        long activeStudents = allStudents.stream().filter(s -> s.getStatus() == StudentStatus.ACTIVE).count();
+        long inactiveStudents = allStudents.stream().filter(s -> s.getStatus() == StudentStatus.INACTIVE).count();
+        long archivedStudents = allStudents.stream().filter(s -> s.getStatus() == StudentStatus.ARCHIVED).count();
 
         List<BatchDtos.BatchDto> allBatches = batchService
                 .listBatches(null, null, null, null, null, 0, 100)
@@ -99,7 +152,7 @@ public class DashboardService {
                 null,
                 null,
                 null,
-                today.minusDays(7),
+                today.minusDays(13),
                 today.plusDays(7),
                 null
         );
@@ -127,6 +180,50 @@ public class DashboardService {
         NotificationDtos.DeliveryStatusCounts notifCounts = notificationService.computeStatusCounts(tenantId);
         int queuedAlerts = (int) (notifCounts.pending() + notifCounts.queued());
 
+        List<AttendanceRecord> windowAttendance = attendanceRecordRepository
+                .findByTenantIdAndSessionDateBetweenOrderBySessionDateAscCreatedAtAsc(
+                        tenantId,
+                        today.minusDays(13),
+                        today
+                );
+        List<SessionUpdate> recentSessionUpdates = sessionUpdateRepository
+                .findTop30ByTenantIdOrderByUpdateDateDescCreatedAtDesc(tenantId);
+        List<FeeInvoice> allInvoices = feeInvoiceRepository
+                .findByTenantIdOrderByIssueDateDescCreatedAtDesc(tenantId);
+        List<Payment> allPayments = paymentRepository
+                .findByTenantIdOrderByPaymentDateDescCreatedAtDesc(tenantId);
+        List<AcademicTest> allTests = academicTestRepository
+                .findByTenantIdOrderByTestDateDescCreatedAtDesc(tenantId);
+        List<Announcement> allAnnouncements = announcementRepository
+                .findByTenantIdOrderByScheduledForDescCreatedAtDesc(tenantId);
+
+        LiveMetrics liveMetrics = buildLiveMetrics(
+                today,
+                currentMonth,
+                zone,
+                todayClasses,
+                pendingAttendanceCount,
+                windowAttendance,
+                recentSessionUpdates,
+                allInvoices,
+                allTests,
+                allAnnouncements,
+                notifCounts,
+                feeSummary
+        );
+
+        DashboardCharts charts = buildCharts(
+                today,
+                currentMonth,
+                allStudents,
+                allBatches,
+                sessionsWindow,
+                windowAttendance,
+                recentSessionUpdates,
+                allInvoices,
+                allPayments
+        );
+
         return new AdminDashboardDto(
                 new CentreSummary(centre.id(), centre.code(), centre.name(), centre.currencyCode(), centre.timezone()),
                 new StudentStats(totalStudents, activeStudents, inactiveStudents, archivedStudents),
@@ -142,11 +239,209 @@ public class DashboardService {
                 upcomingClasses,
                 unassignedBatches,
                 new AdminHooks(
-                        new AttendanceHook("Sprint 5", pendingAttendanceCount, todayClasses.size(), true),
-                        new FeeHook("Sprint 7", centre.currencyCode(), feeSummary.pendingInvoicesCount(), feeSummary.overdueAmount(), true),
-                        new NotificationHook("Sprint 6", queuedAlerts, true)
+                        new AttendanceHook("Live", pendingAttendanceCount, todayClasses.size(), true),
+                        new FeeHook("Live", centre.currencyCode(), feeSummary.pendingInvoicesCount(), feeSummary.overdueAmount(), true),
+                        new NotificationHook("Live", queuedAlerts, true)
                 ),
-                recentActivity
+                recentActivity,
+                liveMetrics,
+                charts
+        );
+    }
+
+    private LiveMetrics buildLiveMetrics(
+            LocalDate today,
+            YearMonth currentMonth,
+            ZoneId zone,
+            List<TimetableDtos.ClassSessionDto> todayClasses,
+            long pendingAttendanceCount,
+            List<AttendanceRecord> windowAttendance,
+            List<SessionUpdate> recentSessionUpdates,
+            List<FeeInvoice> allInvoices,
+            List<AcademicTest> allTests,
+            List<Announcement> allAnnouncements,
+            NotificationDtos.DeliveryStatusCounts notifCounts,
+            FeeDtos.FeeDashboardSummary feeSummary
+    ) {
+        List<AttendanceRecord> todayAtt = windowAttendance.stream()
+                .filter(a -> today.equals(a.getSessionDate()))
+                .toList();
+        long todayPresent = todayAtt.stream().filter(a -> a.getStatus() == AttendanceStatus.PRESENT).count();
+        long todayAbsent = todayAtt.stream().filter(a -> a.getStatus() == AttendanceStatus.ABSENT).count();
+        long todayLate = todayAtt.stream().filter(a -> a.getStatus() == AttendanceStatus.LATE).count();
+        long todayLeave = todayAtt.stream().filter(a -> a.getStatus() == AttendanceStatus.LEAVE).count();
+
+        String monthStr = currentMonth.toString();
+        BigDecimal monthlyExpected = BigDecimal.ZERO;
+        BigDecimal monthlyCollected = BigDecimal.ZERO;
+        BigDecimal monthlyPending = BigDecimal.ZERO;
+        for (FeeInvoice inv : allInvoices) {
+            if (monthStr.equals(inv.getBillingMonth()) && inv.getStatus() != InvoiceStatus.VOID) {
+                monthlyExpected = monthlyExpected.add(nonNull(inv.getTotalAmount()));
+                BigDecimal netPaid = nonNull(inv.getPaidAmount()).subtract(nonNull(inv.getRefundedAmount()));
+                if (netPaid.compareTo(BigDecimal.ZERO) > 0) {
+                    monthlyCollected = monthlyCollected.add(netPaid);
+                }
+                monthlyPending = monthlyPending.add(nonNull(inv.getBalanceAmount()));
+            }
+        }
+
+        Set<UUID> batchesWithStudyToday = recentSessionUpdates.stream()
+                .filter(u -> today.equals(u.getUpdateDate()) && u.getBatchId() != null)
+                .map(SessionUpdate::getBatchId)
+                .collect(Collectors.toSet());
+        long pendingDailyStudy = todayClasses.stream()
+                .filter(c -> !batchesWithStudyToday.contains(c.batchId()))
+                .count();
+
+        long upcomingExams = allTests.stream()
+                .filter(t -> t.getStatus() != TestStatus.CANCELLED
+                        && !t.getTestDate().isBefore(today)
+                        && !t.getTestDate().isAfter(today.plusDays(14)))
+                .count();
+
+        Instant sevenDaysAgo = today.minusDays(7).atStartOfDay(zone).toInstant();
+        long recentAnnouncements = allAnnouncements.stream()
+                .filter(a -> a.getCreatedAt() != null && !a.getCreatedAt().isBefore(sevenDaysAgo))
+                .count();
+
+        long pendingParentComms = notifCounts.pending() + notifCounts.queued();
+        long failedWhatsApp = notifCounts.failed();
+
+        return new LiveMetrics(
+                todayPresent,
+                todayAbsent,
+                todayLate,
+                todayLeave,
+                scaleMoney(monthlyExpected),
+                scaleMoney(monthlyCollected),
+                scaleMoney(monthlyPending),
+                pendingDailyStudy,
+                upcomingExams,
+                pendingParentComms,
+                failedWhatsApp,
+                recentAnnouncements,
+                feeSummary.pendingInvoicesCount(),
+                pendingAttendanceCount
+        );
+    }
+
+    private DashboardCharts buildCharts(
+            LocalDate today,
+            YearMonth currentMonth,
+            List<Student> allStudents,
+            List<BatchDtos.BatchDto> allBatches,
+            List<TimetableDtos.ClassSessionDto> sessionsWindow,
+            List<AttendanceRecord> windowAttendance,
+            List<SessionUpdate> recentSessionUpdates,
+            List<FeeInvoice> allInvoices,
+            List<Payment> allPayments
+    ) {
+        // 1. Attendance trends (last 7 days)
+        Map<LocalDate, List<AttendanceRecord>> attByDate = windowAttendance.stream()
+                .collect(Collectors.groupingBy(AttendanceRecord::getSessionDate));
+        List<AttendanceTrendPoint> attendanceTrend = new ArrayList<>();
+        for (int i = 6; i >= 0; i--) {
+            LocalDate d = today.minusDays(i);
+            List<AttendanceRecord> recs = attByDate.getOrDefault(d, List.of());
+            long present = recs.stream()
+                    .filter(r -> r.getStatus() == AttendanceStatus.PRESENT || r.getStatus() == AttendanceStatus.LATE)
+                    .count();
+            int total = recs.size();
+            double rate = total > 0 ? roundOneDecimal((present * 100.0) / total) : 0.0;
+            attendanceTrend.add(new AttendanceTrendPoint(d.format(SHORT_DAY_FMT), rate, present, total));
+        }
+
+        // 2 & 6. Monthly fee collection + Monthly income vs expenses (last 6 months)
+        List<MonthlyFeePoint> monthlyFeeCollection = new ArrayList<>();
+        List<IncomeExpensePoint> monthlyIncomeExpenses = new ArrayList<>();
+        for (int i = 5; i >= 0; i--) {
+            YearMonth ym = currentMonth.minusMonths(i);
+            String ymStr = ym.toString();
+            String label = ym.format(SHORT_MONTH_FMT);
+
+            BigDecimal expected = BigDecimal.ZERO;
+            BigDecimal collectedFromInvoices = BigDecimal.ZERO;
+            for (FeeInvoice inv : allInvoices) {
+                if (ymStr.equals(inv.getBillingMonth()) && inv.getStatus() != InvoiceStatus.VOID) {
+                    expected = expected.add(nonNull(inv.getTotalAmount()));
+                    collectedFromInvoices = collectedFromInvoices.add(
+                            nonNull(inv.getPaidAmount()).subtract(nonNull(inv.getRefundedAmount())).max(BigDecimal.ZERO)
+                    );
+                }
+            }
+
+            BigDecimal cashFlowIn = BigDecimal.ZERO;
+            for (Payment p : allPayments) {
+                if (p.getVerificationStatus() == VerificationStatus.VERIFIED
+                        && YearMonth.from(p.getPaymentDate()).equals(ym)) {
+                    cashFlowIn = cashFlowIn.add(nonNull(p.getAmount()));
+                }
+            }
+            BigDecimal collected = cashFlowIn.compareTo(BigDecimal.ZERO) > 0 ? cashFlowIn : collectedFromInvoices;
+            monthlyFeeCollection.add(new MonthlyFeePoint(label, expected.doubleValue(), collected.doubleValue()));
+            monthlyIncomeExpenses.add(new IncomeExpensePoint(label, collected.doubleValue(), 0.0));
+        }
+
+        // 3. Student admission trends (last 6 months)
+        Map<YearMonth, Long> admissionsByMonth = new LinkedHashMap<>();
+        for (int i = 5; i >= 0; i--) {
+            admissionsByMonth.put(currentMonth.minusMonths(i), 0L);
+        }
+        for (Student s : allStudents) {
+            if (s.getJoiningDate() != null) {
+                YearMonth jm = YearMonth.from(s.getJoiningDate());
+                if (admissionsByMonth.containsKey(jm)) {
+                    admissionsByMonth.put(jm, admissionsByMonth.get(jm) + 1);
+                }
+            }
+        }
+        List<AdmissionTrendPoint> admissionTrend = admissionsByMonth.entrySet().stream()
+                .map(e -> new AdmissionTrendPoint(e.getKey().format(SHORT_MONTH_FMT), e.getValue()))
+                .toList();
+
+        // 4. Batch-wise attendance (top 6 active batches over last 14 days)
+        Map<UUID, List<AttendanceRecord>> attByBatch = windowAttendance.stream()
+                .collect(Collectors.groupingBy(AttendanceRecord::getBatchId));
+        List<BatchAttendancePoint> batchAttendance = allBatches.stream()
+                .filter(b -> b.status() == BatchStatus.ACTIVE)
+                .limit(6)
+                .map(b -> {
+                    List<AttendanceRecord> recs = attByBatch.getOrDefault(b.id(), List.of());
+                    long present = recs.stream()
+                            .filter(r -> r.getStatus() == AttendanceStatus.PRESENT || r.getStatus() == AttendanceStatus.LATE)
+                            .count();
+                    int total = recs.size();
+                    double rate = total > 0 ? roundOneDecimal((present * 100.0) / total) : 0.0;
+                    return new BatchAttendancePoint(b.name(), rate, present, total);
+                })
+                .toList();
+
+        // 5. Daily study submission completion (last 7 days)
+        Map<LocalDate, Long> sessionsByDay = sessionsWindow.stream()
+                .filter(s -> s.status() != SessionStatus.CANCELLED)
+                .collect(Collectors.groupingBy(TimetableDtos.ClassSessionDto::sessionDate, Collectors.counting()));
+        Map<LocalDate, Long> updatesByDay = recentSessionUpdates.stream()
+                .collect(Collectors.groupingBy(SessionUpdate::getUpdateDate, Collectors.counting()));
+        List<DailyStudyPoint> dailyStudyCompletion = new ArrayList<>();
+        for (int i = 6; i >= 0; i--) {
+            LocalDate d = today.minusDays(i);
+            long totalSessions = sessionsByDay.getOrDefault(d, 0L);
+            long submitted = Math.min(totalSessions, updatesByDay.getOrDefault(d, 0L));
+            if (totalSessions == 0 && updatesByDay.getOrDefault(d, 0L) > 0) {
+                submitted = updatesByDay.get(d);
+            }
+            double pct = totalSessions > 0 ? roundOneDecimal((submitted * 100.0) / totalSessions) : (submitted > 0 ? 100.0 : 0.0);
+            dailyStudyCompletion.add(new DailyStudyPoint(d.format(SHORT_DAY_FMT), totalSessions, submitted, pct));
+        }
+
+        return new DashboardCharts(
+                attendanceTrend,
+                monthlyFeeCollection,
+                admissionTrend,
+                batchAttendance,
+                dailyStudyCompletion,
+                monthlyIncomeExpenses
         );
     }
 
@@ -222,9 +517,9 @@ public class DashboardService {
                 pendingAttendanceSessions,
                 upcomingClasses,
                 new TutorHooks(
-                        new AttendanceHook("Sprint 5", pendingAttendanceSessions.size(), todayClasses.size(), true),
+                        new AttendanceHook("Live", pendingAttendanceSessions.size(), todayClasses.size(), true),
                         liveAcademicHook(tenantId),
-                        new NotificationHook("Sprint 6", 0, false)
+                        new NotificationHook("Live", 0, false)
                 )
         );
     }
@@ -232,7 +527,7 @@ public class DashboardService {
     private AcademicHook liveAcademicHook(UUID tenantId) {
         AcademicService.AcademicDashboardSummary summary = academicService.computeDashboardSummary(tenantId);
         return new AcademicHook(
-                "Sprint 9",
+                "Live",
                 summary.publishedTestsCount(),
                 summary.pendingAiReviewsCount(),
                 true
@@ -241,6 +536,18 @@ public class DashboardService {
 
     private LocalDate todayInZone(String timezone) {
         return LocalDate.now(clock.withZone(ZoneId.of(timezone)));
+    }
+
+    private static BigDecimal nonNull(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
+    }
+
+    private static String scaleMoney(BigDecimal value) {
+        return nonNull(value).setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    private static double roundOneDecimal(double val) {
+        return Math.round(val * 10.0) / 10.0;
     }
 
     private static TenantContext requireContext() {
@@ -301,6 +608,52 @@ public class DashboardService {
     ) {
     }
 
+    public record LiveMetrics(
+            long todayPresent,
+            long todayAbsent,
+            long todayLate,
+            long todayLeave,
+            String monthlyExpectedFees,
+            String monthlyCollectedFees,
+            String monthlyPendingFees,
+            long pendingDailyStudyCount,
+            long upcomingExamsCount,
+            long pendingParentCommunications,
+            long failedWhatsAppCount,
+            long recentAnnouncementsCount,
+            long feeFollowUpsCount,
+            long attendancePendingCount
+    ) {
+    }
+
+    public record AttendanceTrendPoint(String label, double presentRate, long presentCount, int totalCount) {
+    }
+
+    public record MonthlyFeePoint(String month, double expected, double collected) {
+    }
+
+    public record AdmissionTrendPoint(String month, long admissions) {
+    }
+
+    public record BatchAttendancePoint(String batchName, double attendanceRate, long presentCount, int totalCount) {
+    }
+
+    public record DailyStudyPoint(String label, long sessionsTotal, long updatesSubmitted, double completionRate) {
+    }
+
+    public record IncomeExpensePoint(String month, double income, double expenses) {
+    }
+
+    public record DashboardCharts(
+            List<AttendanceTrendPoint> attendanceTrend,
+            List<MonthlyFeePoint> monthlyFeeCollection,
+            List<AdmissionTrendPoint> admissionTrend,
+            List<BatchAttendancePoint> batchAttendance,
+            List<DailyStudyPoint> dailyStudyCompletion,
+            List<IncomeExpensePoint> monthlyIncomeExpenses
+    ) {
+    }
+
     public record AdminDashboardDto(
             CentreSummary centre,
             StudentStats studentStats,
@@ -310,7 +663,9 @@ public class DashboardService {
             List<TimetableDtos.ClassSessionDto> upcomingClasses,
             List<BatchDtos.BatchDto> unassignedBatches,
             AdminHooks hooks,
-            List<AuditRecorder.AuditLogView> recentActivity
+            List<AuditRecorder.AuditLogView> recentActivity,
+            LiveMetrics liveMetrics,
+            DashboardCharts charts
     ) {
     }
 
